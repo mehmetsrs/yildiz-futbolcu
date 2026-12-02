@@ -38,6 +38,7 @@ function summary(s: SeasonSummary): HTMLElement {
         u.trophies.map((t) => h('div', null, badge('🏆 ' + t, 'gold')))),
       s.ballon.length ? h('div', { class: 'card ballon' }, h('h3', null, '🥇 Altın Top ', s.season),
         h('table', null, s.ballon.map((b, i) => h('tr', { class: b.pid === p.id ? 'me' : '' }, h('td', null, i + 1), h('td', null, h('b', null, b.name)), h('td', { class: 'small muted' }, b.club), h('td', { class: 'num' }, b.score))))) : null,
+      s.market?.length ? h('div', { class: 'card' }, h('h3', null, '🏢 Kulüp Dünyası'), h('ul', { class: 'news' }, s.market.map((t) => h('li', { class: 'small' }, t)))) : null,
       h('div', { class: 'card' }, h('h3', null, '🏆 Kupalar'), s.national ? h('p', null, badge(s.national, 'gold')) : null,
         h('ul', { class: 'news' }, s.cups.map((c) => h('li', null, `${c.icon} ${c.name}: `, h('b', null, c.champion))))),
       h('div', { class: 'card' }, h('h3', null, '🏅 Bireysel Ödüller'),

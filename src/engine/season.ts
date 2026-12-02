@@ -17,6 +17,7 @@ import { seasonAwards } from './awards';
 import { lockerWeek, seasonResetLocker } from './locker';
 import { lifeWeek, lifeAfterMatch, injuryMul, userInjury, preseason, ensureLife } from './life';
 import type { Award } from '../core/types';
+import { marketWeek, medRecovery, evaluateGoals, resolveBuyOption, applyPreAgreement, updateCoefficients, facilityInvestments, financialDrift, setGoals, ensureMarket } from './market';
 
 export function userFixture(w: World): { fx: Fixture; league: League } | null {
   const p = userPlayer(w);
@@ -63,6 +64,7 @@ export function playWeek(w: World, opts: { userMatchPlayed?: boolean } = {}): vo
     p.fit = clamp(p.fit + 22 + p.a[1] / 10, 0, 100);
     p.form += (50 - p.form) * 0.05;
     p.morale += (55 - p.morale) * 0.04;
+    medRecovery(w, p);
     if (p.inj && --p.inj.weeks <= 0) {
       if (p.user) addNews(w, `${p.inj.name} sakatlığın iyileşti. Sahalara dönmeye hazırsın!`);
       p.inj = null;
@@ -74,13 +76,14 @@ export function playWeek(w: World, opts: { userMatchPlayed?: boolean } = {}): vo
   // teklif süreleri
   const expired = w.user.offers.filter((o) => o.expires <= w.week);
   for (const o of expired) {
-    if (o.type === 'renew') { acceptOffer(w, o.id); addNews(w, 'Sözleşme yenileme teklifi otomatik kabul edildi.'); }
+    if (o.type === 'renew' && !o.note) { acceptOffer(w, o.id); addNews(w, 'Sözleşme yenileme teklifi otomatik kabul edildi.'); }
   }
   w.user.offers = w.user.offers.filter((o) => o.expires > w.week);
   if (w.week === Math.floor(w.maxWeek / 2)) {
     const offs = generateUserOffers(w, rng, 3);
     if (offs.length) { w.user.offers.push(...offs); addNews(w, `Devre arası transfer dönemi: ${offs.length} yeni teklif aldın!`); }
   }
+  marketWeek(w, rng);
   w.user.trainedThisWeek = false;
   w.week++;
   w.rng = rng.s;
@@ -102,6 +105,7 @@ export interface SeasonSummary {
   cups: { name: string; icon: string; champion: string }[];
   awards: Award[];
   ballon: { name: string; club: string; score: number; pid: number }[];
+  market?: string[];
   national?: string;
 }
 
@@ -145,7 +149,7 @@ export function endSeason(w: World): SeasonSummary {
   };
   // 1) Şampiyonlar, gol kralları, terfi/düşme kararları
   const moves: { club: string; to: string; from: string; how: string; down: boolean }[] = [];
-  const tierLeagues = (tier: number) => w.leagues.filter((l) => l.pyramid === 'TR' && l.tier === tier);
+  const tierLeagues = (pyr: string | null, tier: number) => (pyr ? w.leagues.filter((l) => l.pyramid === pyr && l.tier === tier) : []);
   for (const l of w.leagues) {
     const table = standings(w.ls[l.id]);
     const champ = w.clubs[table[0].club];
@@ -168,19 +172,19 @@ export function endSeason(w: World): SeasonSummary {
       const d = i === 0 ? 2.5 : i < 4 ? 1 : i >= table.length - 3 ? -1 : 0;
       c.rep = clamp(c.rep + d, 5, 97);
     });
-    if (l.pyramid !== 'TR') continue;
-    const upperTier = tierLeagues(l.tier - 1)[0];
+    if (!l.pyramid) continue;
+    const upperTier = tierLeagues(l.pyramid, l.tier - 1)[0];
     if (upperTier) {
-      for (let i = 0; i < l.promote; i++) moves.push({ club: table[i].club, from: l.id, to: 'T' + (l.tier - 1), how: i === 0 ? 'Şampiyon' : 'Direkt', down: false });
+      for (let i = 0; i < l.promote; i++) moves.push({ club: table[i].club, from: l.id, to: `${l.pyramid}:${l.tier - 1}`, how: i === 0 ? 'Şampiyon' : 'Direkt', down: false });
       if (l.playoff) {
         const [a, b] = l.playoff;
         const winner = playoffWinner(w, table.slice(a - 1, b).map((r) => r.club), rng);
-        moves.push({ club: winner, from: l.id, to: 'T' + (l.tier - 1), how: 'Play-off', down: false });
+        moves.push({ club: winner, from: l.id, to: `${l.pyramid}:${l.tier - 1}`, how: 'Play-off', down: false });
         if (w.clubs[winner].squad.some((id) => w.players[id].user)) { up.trophies.push(`${l.name} Play-off Galibi ${label}`); sum.user.trophies.push(`${l.name} Play-off Galibi`); }
       }
     }
-    if (tierLeagues(l.tier + 1).length) {
-      for (let i = 0; i < l.relegate; i++) moves.push({ club: table[table.length - 1 - i].club, from: l.id, to: 'T' + (l.tier + 1), how: 'Düşme', down: true });
+    if (tierLeagues(l.pyramid, l.tier + 1).length) {
+      for (let i = 0; i < l.relegate; i++) moves.push({ club: table[table.length - 1 - i].club, from: l.id, to: `${l.pyramid}:${l.tier + 1}`, how: 'Düşme', down: true });
     }
   }
   const finalTables: Record<string, string[]> = {};
@@ -188,10 +192,11 @@ export function endSeason(w: World): SeasonSummary {
   for (const ch of sum.champions.filter((x) => w.leagues.find((l) => l.name === x.league)?.tier === 1)) headline(w, `ŞAMPİYON ${upper(ch.club)}!`, `${ch.league} ${label} sezonunun şampiyonu belli oldu.`, 'good', rng);
   // 2) Hareketleri uygula: hedef basamaktaki gruplara boşluk kadar dağıt
   const leaving = new Set(moves.map((m) => m.club));
-  for (const tier of [1, 2, 3, 4, 5]) {
-    const groups = tierLeagues(tier);
+  const pyramids = [...new Set(w.leagues.map((l) => l.pyramid).filter((x): x is string => !!x))];
+  for (const pyr of pyramids) for (const tier of [1, 2, 3, 4, 5]) {
+    const groups = tierLeagues(pyr, tier);
     if (!groups.length) continue;
-    const incoming = rng.shuffle(moves.filter((m) => m.to === 'T' + tier));
+    const incoming = rng.shuffle(moves.filter((m) => m.to === `${pyr}:${tier}`));
     for (const g of groups) {
       const stay = Object.values(w.clubs).filter((c) => c.league === g.id && !leaving.has(c.id)).length;
       let need = g.size - stay;
@@ -232,6 +237,8 @@ export function endSeason(w: World): SeasonSummary {
       if (p.real || ovr(p) >= 75) sum.retired.push(`${rec.name} (${rec.age}) — ${rec.c.apps} maç, ${rec.c.goals} gol`);
     }
   }
+  ensureMarket(w);
+  const marketLines = evaluateGoals(w, rng, finalTables);
   seasonEndBoard(w, rng, finalTables);
   w.user.skipped = 0;
   // 6) Sözleşmeler
@@ -242,7 +249,9 @@ export function endSeason(w: World): SeasonSummary {
     if (rng.chance(0.72)) p.contract = w.season + rng.int(1, 3);
     else moveClub(w, p, null);
   }
-  // 7) Kiralık dönüşü
+  // 7) Kiralık dönüşü (satın alma opsiyonu varsa önce o değerlendirilir)
+  const bo = resolveBuyOption(w);
+  if (bo) marketLines.push(bo);
   if (w.user.loanFrom) {
     const back = w.user.loanFrom;
     w.user.loanFrom = null;
@@ -252,6 +261,8 @@ export function endSeason(w: World): SeasonSummary {
   // 8) YZ transferleri + altyapı
   sum.transfers = aiTransfers(w, rng).slice(0, 25);
   sum.youth = squadMaintenance(w, rng).youth;
+  financialDrift(w);
+  marketLines.push(...facilityInvestments(w, rng));
   for (const id of [...w.freeAgents]) {
     const p = w.players[id];
     if (p && p.age >= 33) archivePlayer(w, p);
@@ -267,12 +278,15 @@ export function endSeason(w: World): SeasonSummary {
   w.week = 1;
   // 9b) Yeni sezonun kupaları ve milli takım takvimi
   if (w.national?.tournament && (w.national.tournament.stage === 'done' || w.national.tournament.year <= w.season)) w.national.tournament = null;
+  marketLines.push(...updateCoefficients(w));
   setupCups(w, rng, finalTables, domesticWinners);
   setupNational(w, rng);
+  setGoals(w);
   // 10) Kullanıcı: sponsorluk süreleri, teklifler
   w.user.sponsors = w.user.sponsors.filter((s) => s.until >= w.season);
   w.user.offers = [];
-  if (up.club && up.contract < w.season) {
+  if (up.club && up.contract < w.season && applyPreAgreement(w)) marketLines.push(`Bonservissiz transfer: ${w.clubs[up.club!].name}`);
+  else if (up.club && up.contract < w.season) {
     const r = renewOffer(w);
     if (r) w.user.offers.push(r);
     else { moveClub(w, up, null); addNews(w, 'Kulübün sözleşmeni yenilemedi. Serbest oyuncusun!'); }
@@ -286,5 +300,8 @@ export function endSeason(w: World): SeasonSummary {
   life.load = Math.max(0, life.load - 30);
   preseason(w, rng);
   w.rng = rng.s;
+  sum.market = marketLines;
+  const myClub = up.club ? w.clubs[up.club] : null;
+  if (myClub?.goal) sum.market.push(`Yeni sezon hedefi (${myClub.name}): ${myClub.goal.text}`);
   return sum;
 }

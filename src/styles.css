@@ -201,3 +201,13 @@ table.ties td:nth-child(3) { text-align: right; }
 .offs { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
 .off { border: 1px solid rgba(255,255,255,.1); border-radius: 10px; padding: 10px; display: grid; gap: 6px; align-content: start; }
 td.good { color: #3ddc84; } td.bad { color: #ff7b7b; }
+
+/* Aşama 6: transfer pazarı */
+.big-value { font-size: 28px; font-weight: 800; color: var(--accent2); margin: 4px 0 6px; }
+.vchart svg { width: 100%; height: 90px; display: block; background: var(--panel2); border-radius: 8px; }
+.card.offer { background: var(--panel2); margin-bottom: 8px; }
+.card.offer.rejected { border-color: var(--bad); }
+details.nego summary { cursor: pointer; font-size: 13px; margin-top: 6px; color: var(--accent); }
+details.nego .row { flex-wrap: wrap; gap: 6px; }
+.fac { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid var(--line, rgba(255,255,255,.06)); }
+.stars { color: #f5c518; letter-spacing: 2px; }

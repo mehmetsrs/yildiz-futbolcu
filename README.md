@@ -7,7 +7,7 @@ mevcut oyunun kopyası değildir.)
 ```bash
 npm install        # yalnızca geliştirme araçları (çalışma zamanı bağımlılığı YOK)
 npm run dev        # geliştirme sunucusu
-npm test           # 70 birim/entegrasyon testi (motor, maç, VAR, kayıt, denge, Aşama 2–5)
+npm test           # 85 birim/entegrasyon testi (motor, maç, VAR, kayıt, denge, Aşama 2–6)
 npm run build      # dist/ — statik, çevrimdışı PWA (Service Worker dahil)
 ```
 
@@ -137,6 +137,21 @@ yorumcularında (eski hakem yorumcu) özetlenir.
   net servet emeklilik ekranında. **Sponsor denetimi**: şartlar (form/gece hayatı) 6 haftada bir kontrol edilir; iki ihlalde sözleşme biter.
 - **Sezon arası seçimleri** (yaz/kış): özel antrenman, kondisyon kampı, tatil, aile zamanı (maaşa göre ölçekli fiyat); yaz hazırlık maçları.
 
+## 6f. Aşama 6 — tamamlandı (v6)
+- **Avrupa'da ikinci ligler** (`data/clubsEurope2.ts`): Championship, Serie B, LaLiga Hypermotion, 2. Bundesliga, Ligue 2, KKD, Liga Portugal 2,
+  Challenger Pro League, Národní Liga. Her ülke kendi piramidinde terfi/düşme yaşar (terfi kodu tüm piramitler için genelleştirildi).
+- **Dinamik piyasa değeri** (`engine/market.ts`): performans, yaş/potansiyel, kalan sözleşme (son 6 ayda sert düşüş), lig prestiji ve şöhret.
+  Transfer sekmesinde değer grafiği. **Maaş skalası** kulüp itibarı ve lig prestijine göre.
+- **Bosman ön anlaşması**: sözleşmenin son 6 ayında bonservissiz teklifler; imzalarsan sezon sonunda bedelsiz gidersin (kulübün erken yenileme teklifi de gelir).
+- **Pazarlık**: maaş, süre, serbest kalma maddesi talebi → kabul / karşı teklif / masadan kalkma (kulübün sabrı ve sana ilgisi belirler).
+  Teklif paketleri: imza parası, gol ve maç primi, serbest kalma bedeli, **kiralık + satın alma opsiyonu**, **sonraki satıştan pay**.
+- **Satan kulübün kararı**: bonservis azsa kulüp reddeder → **bastır** (ilişkiler zarar görür) veya **takas öner** (alıcı kulüp bir oyuncu ekler).
+  Serbest kalma bedeli ödenirse kulüp engelleyemez.
+- **Kulüp tesisleri** (antrenman, sağlık, altyapı; 1-5 yıldız): antrenman verimi, sakatlık riski/iyileşme hızı ve genç potansiyeli. Kulüpler gelirle yatırım yapar.
+- **Dinamik UEFA katsayısı**: Avrupa sonuçları ülke puanı üretir; son 5 sezon toplamı sıralamayı, lig prestijini ve Avrupa kontenjanını belirler.
+- **Kulüp hedefleri** (şampiyonluk, Avrupa, ilk yarı, kümede kalma, terfi): başarı bütçe/itibar getirir, başarısızlık hocayı yakar.
+- **Yaşayan dünya**: bütçeye göre itibar kayması, lig tarihçesi (şampiyonlar, en çok şampiyonluk, gol kralları), yükselen yıldızlar, en zengin kulüpler.
+
 ## 7. Yol haritası (sonraki aşamalar)
 
 **Aşama 2 — Maç derinliği ve saha koşulları** ✅ (kalanlar: kaleci kariyeri, savunma anları, interaktif korner)
@@ -172,7 +187,7 @@ yorumcularında (eski hakem yorumcu) özetlenir.
 - Sezon arası (yaz/kış) seçimleri: bireysel özel antrenman, kondisyon/esneklik kampı, tatil/dinlenme, aile/sosyal zaman — enerji, sakatlık direnci ve sezona başlangıç formuna etkisi; hazırlık maçları.
 - Eski dostluklar: yıllar önceki takım arkadaşıyla başka kulüpte veya milli takımda yeniden buluşma, korunan saha içi pas uyumu.
 
-**Aşama 6 — Transfer pazarı ve kulüp dünyası**
+**Aşama 6 — Transfer pazarı ve kulüp dünyası** ✅
 - Dinamik piyasa değeri (performans, yaş, kalan sözleşme, lig prestiji) ve maaş skalası; sözleşme bitimine 6 ay kala **bonservissiz (Bosman) ön anlaşma** pazarlığı.
 - Pazarlık: maaş/süre, kiralık + satın alma opsiyonu, sonraki satıştan pay, şarta bağlı bonuslar, takas.
 - Kulüp tesisleri: antrenman tesisi, sağlık ekibi ve gençlik merkezi seviyeleri gelişim ve iyileşme hızını etkiler; kulüpler gelirle yatırım yapar.

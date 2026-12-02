@@ -57,8 +57,9 @@ export function squadMaintenance(w: World, rng: Rng): { youth: number } {
     for (let i = 0; i < intake; i++) {
       const pos = rng.pick(SQUAD_TEMPLATE);
       const age = rng.int(16, 18);
-      const wonder = rng.chance(0.04);
-      const pot = clamp(Math.round(t + rng.normal(2, 7) + (wonder ? 14 : 0)), 45, 95);
+      const yl = (club.fac?.youth ?? 3) - 3;
+      const wonder = rng.chance(0.04 + yl * 0.01);
+      const pot = clamp(Math.round(t + rng.normal(2 + yl * 2, 7) + (wonder ? 14 : 0)), 45, 95);
       const p = makePlayer({ id: w.nextId++, pos, ovr: clamp(Math.round(t - rng.range(12, 22)), 28, 70), age, nat: nationalityFor(club.country, rng), season: w.season, club: club.id, pot }, rng);
       p.contract = w.season + 3;
       w.players[p.id] = p;

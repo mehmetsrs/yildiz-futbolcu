@@ -3,6 +3,7 @@ import { assignSignatures } from '../engine/identity';
 import { setupCups } from '../engine/cups';
 import { ensureLocker } from '../engine/locker';
 import { ensureLife } from '../engine/life';
+import { ensureMarket, migrateSecondTiers } from '../engine/market';
 import { setupNational } from '../engine/national';
 import { Rng } from '../core/rng';
 import type { World } from '../core/types';
@@ -130,6 +131,9 @@ export function migrate(w: World): World {
   ensureLocker(w);
   // v5: yaşam dengesi
   ensureLife(w);
+  // v6: Avrupa ikinci ligleri, piyasa, tesisler, katsayı, kulüp hedefleri
+  if ((w.version ?? 0) < 6) migrateSecondTiers(w);
+  ensureMarket(w);
   w.version = SAVE_VERSION;
   return w;
 }

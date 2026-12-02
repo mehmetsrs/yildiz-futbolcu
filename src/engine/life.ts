@@ -1,3 +1,4 @@
+import { medInjuryMul } from './market';
 import { A, ATTRS, ATTR_TR, type Injury, type InvestKind, type LifeState, type Player, type TraitKey, type World } from '../core/types';
 import { Rng } from '../core/rng';
 import { clamp, money } from '../core/util';
@@ -42,7 +43,7 @@ export function injuryMul(w: World): number {
   const chronic = L.chronic.reduce((s, c) => s + c.level * 0.12, 0);
   const trait = L.traits.includes('demir') ? 0.75 : 1;
   const age = Math.max(0, userP(w).age - 29) * 0.04;
-  return clamp((0.55 + L.load / 85 + L.stress / 220 + L.nightlife / 160 + chronic + age) * trait, 0.4, 3);
+  return clamp((0.55 + L.load / 85 + L.stress / 220 + L.nightlife / 160 + chronic + age) * trait * medInjuryMul(w), 0.4, 3);
 }
 
 export function riskLabel(m: number): string {

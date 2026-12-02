@@ -129,9 +129,9 @@ export function seasonEndBoard(w: World, rng: Rng, finalTables: Record<string, s
   for (const c of Object.values(w.clubs)) {
     const order = finalTables[c.league] ?? [];
     const pos = order.indexOf(c.id) + 1;
-    const bad = pos > order.length * 0.7;
+    const bad = c.goal?.met === false || (!c.goal && pos > order.length * 0.7);
     if (rng.chance(c.crisis ? 0.5 : bad ? 0.2 : 0.07)) changePresident(w, c, rng, 'Olağan genel kurulda seçim yapıldı');
-    else if (bad && rng.chance(0.45)) sackCoach(w, c, rng, c.rep > 60);
+    else if (bad && !c.goal && rng.chance(0.45)) sackCoach(w, c, rng, c.rep > 60);
   }
 }
 

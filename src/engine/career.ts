@@ -1,6 +1,7 @@
+import { enrichOffer, acceptBosman, clubAccepts, swapValue, onUserTransfer, ensureMarket, trainFacMul } from './market';
 import { A, type AttrKey, type Offer, type Sponsor, type World } from '../core/types';
 import { Rng } from '../core/rng';
-import { clamp } from '../core/util';
+import { clamp, money } from '../core/util';
 import { clubTargetOvr, ovr, ovrFor, weeklyWage } from './ratings';
 import { userClub, userPlayer } from './worldGen';
 import { moveClub } from './transfers';
@@ -114,7 +115,7 @@ export function train(w: World, focus: keyof typeof TRAINING): string {
   if (p.inj) return 'Sakatken antrenman yapamazsın. Dinlenmeyi seç.';
   if (p.fit < 35) return 'Kondisyonun çok düşük. Önce dinlen.';
   const rng = new Rng(w.rng ^ (w.week * 7919));
-  const mult = (1 + lifestyleOf(w).reduce((s, l) => s + l.train, 0)) * (w.life?.rehab ? 0.6 : 1);
+  const mult = (1 + lifestyleOf(w).reduce((s, l) => s + l.train, 0)) * (w.life?.rehab ? 0.6 : 1) * trainFacMul(w);
   const ageF = p.age <= 21 ? 1.25 : p.age <= 27 ? 1 : p.age <= 31 ? 0.7 : 0.4;
   const gained: string[] = [];
   for (const k of TRAINING[focus].attrs) {
@@ -250,12 +251,13 @@ export function generateUserOffers(w: World, rng: Rng, expiresInWeeks = 4): Offe
     const c = cands.splice(rng.int(0, cands.length - 1), 1)[0];
     const better = clubTargetOvr(c.rep) > curT;
     const wage = Math.round(Math.max(p.wage * (better ? 1.3 : 1.05), weeklyWage(o, p.age, p.pot)) * rng.range(0.9, 1.4) / 10) * 10;
-    offers.push({ id: w.nextId++, club: c.id, type: 'transfer', wage, years: rng.int(2, 5), fee: p.club ? p.value : 0, expires: w.week + expiresInWeeks });
+    const fee = p.club ? Math.round((p.value * rng.range(0.85, 1.3)) / 1000) * 1000 : 0;
+    offers.push(enrichOffer(w, { id: w.nextId++, club: c.id, type: 'transfer', wage, years: rng.int(2, 5), fee, expires: w.week + expiresInWeeks }, rng));
   }
   // genç ve az oynayan oyuncuya kiralık teklifi
   if (p.age <= 22 && p.club && cur && p.s.apps < 8 && w.week > 10) {
     const lower = Object.values(w.clubs).filter((c) => c.country === cur.country && clubTargetOvr(c.rep) < curT - 4 && clubTargetOvr(c.rep) >= o - 6);
-    if (lower.length) offers.push({ id: w.nextId++, club: rng.pick(lower).id, type: 'loan', wage: p.wage, years: 1, fee: 0, expires: w.week + expiresInWeeks });
+    if (lower.length) offers.push(enrichOffer(w, { id: w.nextId++, club: rng.pick(lower).id, type: 'loan', wage: p.wage, years: 1, fee: 0, expires: w.week + expiresInWeeks }, rng));
   }
   return offers;
 }
@@ -274,24 +276,37 @@ export function acceptOffer(w: World, id: number): string {
   if (!off) return 'Teklif bulunamadı.';
   const p = userPlayer(w);
   const club = w.clubs[off.club];
+  if (off.bosman) return acceptBosman(w, off);
+  if (off.type === 'transfer' && !clubAccepts(w, off)) {
+    off.status = 'clubRejected';
+    off.note = `${userClub(w)?.name ?? 'Kulübün'} bu bonservisi (${money(off.fee + swapValue(w, off))}) az buldu. Bastırabilir ya da takas önerebilirsin.`;
+    return off.note;
+  }
   if (off.type === 'renew') {
     p.wage = off.wage;
     p.contract = w.season + off.years;
+    const M = ensureMarket(w);
+    M.bonus = { goal: off.goalBonus ?? M.bonus.goal, app: off.appBonus ?? M.bonus.app };
+    if (off.release !== undefined && off.note) M.release = off.release;
+    if (off.signOn) w.user.money += off.signOn;
     w.user.managerRel = clamp(w.user.managerRel + 5, 0, 100);
     addNews(w, `${club.name} ile sözleşmeni ${off.years} yıl uzattın (haftalık €${off.wage}).`);
   } else {
     const old = userClub(w);
     if (off.type === 'loan') {
       w.user.loanFrom = p.club;
+      ensureMarket(w).buyOption = off.buyOption ? { club: off.club, fee: off.buyOption } : null;
     } else {
       w.user.loanFrom = null;
       if (old) old.budget += off.fee;
       club.budget -= off.fee;
       p.contract = w.season + off.years;
-      w.user.money += off.wage * 4; // imza parası
+      if (!off.signOn) w.user.money += off.wage * 4; // imza parası
     }
     p.wage = off.wage;
+    const fromId = p.club;
     moveClub(w, p, club.id);
+    if (off.type === 'transfer') onUserTransfer(w, off, fromId);
     w.user.managerRel = 50;
     w.user.teamRel = 45;
     addNews(w, off.type === 'loan' ? `${club.name} takımına sezon sonuna kadar kiralandın.` : `${club.name} ile ${off.years} yıllık sözleşme imzaladın! Bonservis: €${Math.round(off.fee / 1000)}B`);

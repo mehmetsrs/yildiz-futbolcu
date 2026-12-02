@@ -4,6 +4,7 @@ import { setupCups } from './cups';
 import { setupNational, callUp, windowWeeks } from './national';
 import { ensureLocker } from './locker';
 import { ensureLife } from './life';
+import { addSecondTiers, ensureMarket } from './market';
 import { clamp, slug } from '../core/util';
 import { LEAGUE_SEEDS } from '../data/leagues';
 import { makePlayer, parseReal, SQUAD_TEMPLATE, nationalityFor, randomAge } from './playerGen';
@@ -13,7 +14,7 @@ import { newStaff } from './drama';
 import { makeReferees } from './referee';
 import { assignSignatures, SIG_FOR_ARCHETYPE } from './identity';
 
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 export const START_SEASON = 2026;
 
 export type Archetype = 'bitirici' | 'kanat' | 'oyunkurucu' | 'fizik' | 'savunmaci';
@@ -82,6 +83,8 @@ export function generateWorld(nc: NewCareer): World {
       club.squad.push(p.id);
     }
   }
+  // Avrupa ikinci ligleri (ayrı RNG: ana dünyanın dizisini bozmaz)
+  { const core = { clubs, leagues, players, nextId, season }; addSecondTiers(core, new Rng(seed ^ 0x6a09)); nextId = core.nextId; }
   // Kullanıcı oyuncusu
   const club = clubs[nc.clubId];
   if (!club) throw new Error('Kulüp bulunamadı: ' + nc.clubId);
@@ -124,6 +127,7 @@ export function generateWorld(nc: NewCareer): World {
   if (windowWeeks(world.maxWeek).includes(1) || t) callUp(world);
   ensureLocker(world);
   ensureLife(world);
+  ensureMarket(world);
   return world;
 }
 

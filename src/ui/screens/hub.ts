@@ -1,6 +1,6 @@
 import { h, bar, badge, toast, modal } from '../dom';
 import { app, show, autosave } from '../app';
-import { ATTRS, ATTR_TR, POS_TR, seasonLabel, type World } from '../../core/types';
+import { ATTRS, ATTR_TR, POS_TR, seasonLabel, type World, type Offer, type Club, type ClubFacilities } from '../../core/types';
 import { money } from '../../core/util';
 import { userPlayer, userClub } from '../../engine/worldGen';
 import { ovr, clubTargetOvr } from '../../engine/ratings';
@@ -17,6 +17,7 @@ import { skipTraining } from '../../engine/drama';
 import { matchImportance } from '../../engine/atmosphere';
 import { SIGS, userSetPieceRank, captainOf } from '../../engine/identity';
 import { saveWorld, exportFile } from '../../storage/saves';
+import { ensureMarket, contractLeft, bosmanWindow, negotiate, forceMove, proposeSwap, GOAL_TR, FAC_TR, goalProgress, trainFacMul, medInjuryMul, rankCountries, coefTotal, risingStars, richestClubs } from '../../engine/market';
 import { Rng } from '../../core/rng';
 import { matchScreen } from './match';
 import { seasonEndScreen } from './seasonEnd';
@@ -408,12 +409,55 @@ function league(w: World): HTMLElement {
   };
   sel.addEventListener('change', draw);
   draw();
-  const honours = w.honours.slice(-12).reverse();
-  return h('div', null, h('div', { class: 'card', style: 'margin-bottom:12px' }, sel), box,
-    honours.length ? h('div', { class: 'card', style: 'margin-top:12px' }, h('h3', null, 'Şampiyonlar Arşivi'), h('ul', { class: 'news' }, honours.map((x) => h('li', null, `${x.season} · ${x.league}: `, h('b', null, x.club))))) : null);
+  return h('div', null, h('div', { class: 'card', style: 'margin-bottom:12px' }, sel), box, worldHistory(w, sel));
+}
+
+function worldHistory(w: World, sel: HTMLSelectElement): HTMLElement {
+  const M = ensureMarket(w);
+  const lgName = () => w.leagues.find((l) => l.id === sel.value)?.name;
+  const hist = h('div');
+  const drawHist = () => {
+    const name = lgName();
+    const list = (name ? w.honours.filter((x) => x.league === name) : w.honours).slice().reverse();
+    const counts = new Map<string, number>();
+    for (const x of list) counts.set(x.club, (counts.get(x.club) ?? 0) + 1);
+    const kings = (w.awards ?? []).flatMap((a) => a.list.filter((x) => x.title === 'Gol Kralı' && x.league === name).map((x) => ({ s: a.season, x }))).reverse();
+    hist.replaceChildren(h('h3', null, `📜 Tarihçe${name ? ` — ${name}` : ''}`),
+      list.length ? h('div', { class: 'grid2' },
+        h('div', null, h('b', { class: 'small' }, 'Şampiyonlar'), h('ul', { class: 'news' }, list.slice(0, 12).map((x) => h('li', null, `${x.season}: `, h('b', null, x.club))))),
+        h('div', null, h('b', { class: 'small' }, 'En çok şampiyonluk'), h('ul', { class: 'news' }, [...counts].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([c, n]) => h('li', null, `${c} — ${n}`))),
+          kings.length ? [h('b', { class: 'small' }, 'Gol kralları'), h('ul', { class: 'news' }, kings.slice(0, 8).map((k) => h('li', null, `${k.s}: ${k.x.name} (${k.x.club}) ${k.x.value}`)))] : null))
+        : h('p', { class: 'small muted' }, 'Tarih her sezon sonunda kendiliğinden yazılır: şampiyonlar, gol kralları ve kulüp sayıları burada birikir.'));
+  };
+  sel.addEventListener('change', drawHist);
+  drawHist();
+  const ranks = rankCountries(w);
+  return h('div', { class: 'grid2', style: 'margin-top:12px' },
+    h('div', { class: 'card', style: 'grid-column:1/-1' }, hist),
+    h('div', { class: 'card scroll-x', style: 'grid-column:1/-1' }, h('h3', null, '🌍 UEFA Ülke Sıralaması'),
+      h('table', null, h('tr', null, ['#', 'Ülke', 'Son 5 sezon', 'Toplam', 'Kontenjan'].map((t) => h('th', null, t))),
+        ranks.map((k, i) => { const l = w.leagues.find((x) => x.tier === 1 && x.country === k)!; return h('tr', { class: k === 'TR' ? 'me' : '' }, h('td', null, i + 1), h('td', null, `${l.flag} ${l.name}`), h('td', { class: 'small' }, M.coef[k].map((v) => v.toFixed(1)).join(' · ')), h('td', { class: 'num' }, coefTotal(M.coef[k]).toFixed(1)), h('td', { class: 'num' }, l.europeSpots ?? '')); })),
+      h('p', { class: 'small muted' }, 'Avrupa kupalarındaki galibiyetler ve tur atlamalar ülke puanı getirir; sıralama lig prestijini, piyasa değerlerini ve Avrupa kontenjanını belirler.')),
+    h('div', { class: 'card' }, h('h3', null, '⭐ Yükselen Yıldızlar (U21)'),
+      h('table', null, risingStars(w).map((p) => h('tr', { class: p.user ? 'me' : '' }, h('td', null, `${p.fn} ${p.ln}`), h('td', { class: 'small muted' }, `${p.age} · ${p.pos}`), h('td', { class: 'small' }, p.club ? w.clubs[p.club].short : ''), h('td', { class: 'num' }, ovr(p)), h('td', { class: 'num small muted' }, money(p.value))))),
+    ),
+    h('div', { class: 'card' }, h('h3', null, '💰 En Zengin Kulüpler'),
+      h('table', null, richestClubs(w, 6).map((c) => h('tr', null, h('td', null, c.name), h('td', { class: 'num' }, money(c.budget)))))));
 }
 
 // ------------------------------------------------------------------ KULÜP
+function clubWorldCard(w: World, c: Club): HTMLElement {
+  ensureMarket(w);
+  const g = goalProgress(w, c);
+  const f = c.fac!;
+  return h('div', { class: 'card' }, h('h3', null, '🎯 Sezon Hedefi ve Tesisler'),
+    c.goal ? h('p', null, h('b', null, GOAL_TR[c.goal.kind]), g ? h('span', { class: 'small' }, ` · şu an ${g.pos}. sıra (hedef ${g.target}) `) : null, g ? badge(g.ok ? 'yolunda' : 'risk altında', g.ok ? 'green' : 'red') : null) : null,
+    h('p', { class: 'small muted' }, 'Hedef tutmazsa hocanın koltuğu sallanır; tutarsa kulüp bütçesi ve itibarı artar.'),
+    (Object.keys(FAC_TR) as (keyof ClubFacilities)[]).map((k) => h('div', { class: 'fac' }, h('span', null, `${FAC_TR[k].icon} ${FAC_TR[k].label}`), h('span', { class: 'stars', title: FAC_TR[k].effect }, '★'.repeat(f[k]) + '☆'.repeat(5 - f[k])))),
+    h('p', { class: 'small muted' }, `Antrenman verimi ×${trainFacMul(w).toFixed(2)} · sakatlık riski ×${medInjuryMul(w).toFixed(2)} · kulüpler sezon sonunda gelirle tesis yatırımı yapar.`),
+    ensureMarket(w).goalsLog.length ? h('ul', { class: 'news' }, ensureMarket(w).goalsLog.slice(0, 4).map((t) => h('li', { class: 'small' }, t))) : null);
+}
+
 function clubTab(w: World): HTMLElement {
   const c = userClub(w);
   if (!c) return h('div', { class: 'card' }, 'Kulübün yok.');
@@ -424,26 +468,76 @@ function clubTab(w: World): HTMLElement {
       h('p', { class: 'small' }, `Başkan: ${c.staff.president} (${c.staff.presidentSince}'den beri)`, h('br'), `Teknik direktör: ${c.staff.coach} (${c.staff.coachSince}'den beri)`),
       h('p', { class: 'small' }, `İtibar ${Math.round(c.rep)} · Hedef kadro gücü ~${Math.round(clubTargetOvr(c.rep))} · Bütçe ${money(c.budget)}`),
       c.crisis ? badge(`Mali kriz: ${c.unpaid} hafta ödeme yok`, 'red') : badge('Mali durum stabil', 'green')),
+    clubWorldCard(w, c),
     h('div', { class: 'card scroll-x', style: 'grid-column:1/-1' }, h('h3', null, `Kadro (${squad.length})`),
       h('table', null, h('tr', null, ['Oyuncu', 'Poz', 'Yaş', 'GEN', 'M', 'G', 'A', 'Değer', 'Durum'].map((t) => h('th', null, t))),
         squad.map((p) => h('tr', { class: p.user ? 'me' : '' }, h('td', null, `${p.fn} ${p.ln}`), h('td', null, p.pos), h('td', null, p.age), h('td', null, h('b', null, ovr(p))), h('td', null, p.s.apps), h('td', null, p.s.goals), h('td', null, p.s.assists), h('td', null, money(p.value)), h('td', null, p.inj ? badge('Sakat', 'red') : ''))))));
 }
 
 // ------------------------------------------------------------------ TRANSFER
+function valueChart(w: World): HTMLElement {
+  const hist = ensureMarket(w).valueHist.slice(-40);
+  const box = h('div', { class: 'vchart' });
+  if (hist.length < 2) { box.append(h('p', { class: 'small muted' }, 'Değer grafiği birkaç hafta sonra oluşur.')); return box; }
+  const W = 320, H = 90, max = Math.max(...hist.map((x) => x.v)), min = Math.min(...hist.map((x) => x.v));
+  const range = Math.max(max - min, max * 0.15, 1), lo = (max + min) / 2 - range / 2;
+  const pts = hist.map((x, i) => `${Math.round((i / (hist.length - 1)) * W)},${Math.round(H - 6 - ((x.v - lo) / range) * (H - 12))}`).join(' ');
+  const up = hist[hist.length - 1].v >= hist[0].v * 0.995;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Piyasa değeri grafiği"><polyline fill="none" stroke="${up ? 'var(--accent)' : 'var(--bad)'}" stroke-width="2.5" points="${pts}"/></svg>`;
+  box.append(h('div', { class: 'small muted row', style: 'justify-content:space-between' }, h('span', null, `en düşük ${money(min)}`), h('span', null, `en yüksek ${money(max)}`)));
+  return box;
+}
+
+function contractCard(w: World): HTMLElement {
+  const p = userPlayer(w);
+  const M = ensureMarket(w);
+  const left = contractLeft(w, p);
+  const c = userClub(w);
+  return h('div', { class: 'card' }, h('h3', null, '💶 Piyasa Değerin'),
+    h('div', { class: 'big-value' }, money(p.value)),
+    valueChart(w),
+    h('p', { class: 'small' }, c ? `${c.name} · haftalık ${money(p.wage)} · sözleşme ${p.contract + 1} yazına kadar (${left <= 0 ? 'son sezon' : `${left + 1} sezon`})` : 'Serbest oyuncusun.'),
+    h('p', { class: 'small muted' }, `Primler: maç ${money(M.bonus.app)} · gol ${money(M.bonus.goal)} · serbest kalma bedeli ${M.release ? money(M.release) : 'yok'}`,
+      M.sellOn ? ` · ${w.clubs[M.sellOn.club]?.name} sonraki satıştan %${M.sellOn.pct} alır` : '', M.buyOption ? ` · satın alma opsiyonu ${money(M.buyOption.fee)}` : ''),
+    M.preAgreed ? h('div', { class: 'event-card card', style: 'margin-top:8px' }, h('b', null, `✍️ Ön anlaşma: ${w.clubs[M.preAgreed.club].name}`), h('div', { class: 'small' }, `Sezon sonunda bedelsiz · ${money(M.preAgreed.wage)}/hf · ${M.preAgreed.years} yıl · imza parası ${money(M.preAgreed.signOn)}`))
+      : bosmanWindow(w) ? h('p', null, badge('Bosman penceresi açık', 'green'), h('span', { class: 'small' }, ' Sözleşmenin son 6 ayındasın: kulüpler bonservissiz ön anlaşma teklif edebilir.')) : null,
+    w.locker?.listed ? h('p', null, badge('Transfer listesindesin', 'red')) : null);
+}
+
+function offerCard(w: World, o: Offer): HTMLElement {
+  const c = w.clubs[o.club];
+  const lg = w.leagues.find((l) => l.id === c.league)!;
+  const title = o.bosman ? `Bonservissiz ön anlaşma — ${c.name}` : o.type === 'renew' ? `Sözleşme yenileme — ${c.name}` : o.type === 'loan' ? `Kiralık — ${c.name}` : c.name;
+  const terms = [`maaş ${money(o.wage)}/hf`, `${o.years} yıl`, o.fee ? `bonservis ${money(o.fee)}` : '', o.signOn ? `imza parası ${money(o.signOn)}` : '', o.goalBonus ? `gol primi ${money(o.goalBonus)}` : '',
+    o.appBonus ? `maç primi ${money(o.appBonus)}` : '', o.release ? `serbest kalma ${money(o.release)}` : '', o.buyOption ? `satın alma opsiyonu ${money(o.buyOption)}` : '', o.sellOn ? `eski kulübe %${o.sellOn} pay` : '',
+    o.swap && w.players[o.swap] ? `takas: ${w.players[o.swap].fn} ${w.players[o.swap].ln}` : ''].filter(Boolean).join(' · ');
+  const done = () => { autosave(); rerender(); };
+  const wageIn = h('input', { type: 'number', value: String(Math.round(o.wage * 1.15 / 10) * 10), min: '0', step: '100', style: 'width:110px' }) as HTMLInputElement;
+  const yearsSel = h('select', null, [1, 2, 3, 4, 5].map((y) => h('option', { value: String(y), selected: y === o.years }, `${y} yıl`))) as HTMLSelectElement;
+  const relSel = h('select', null, h('option', { value: 'yuksek' }, 'Serbest kalma: kulüp belirlesin'), h('option', { value: 'dusuk' }, 'Düşük serbest kalma bedeli'), h('option', { value: 'yok' }, 'Serbest kalma maddesi olmasın')) as HTMLSelectElement;
+  const canNegotiate = o.type !== 'loan' && o.status !== 'clubRejected';
+  return h('div', { class: `card offer ${o.status === 'clubRejected' ? 'rejected' : ''}` },
+    h('b', null, title), h('div', { class: 'small muted' }, `${lg.flag} ${lg.name} · itibar ${Math.round(c.rep)} · ${GOAL_TR[c.goal?.kind ?? 'ilkyari']} · son hafta ${o.expires}`),
+    h('div', { class: 'small', style: 'margin-top:4px' }, terms),
+    o.note ? h('div', { class: 'small', style: 'margin-top:4px;color:var(--accent)' }, o.note) : null,
+    canNegotiate ? h('details', { class: 'nego' }, h('summary', null, `🤝 Pazarlık et${o.patience != null ? ` (sabır ${'●'.repeat(Math.max(0, o.patience))})` : ''}`),
+      h('div', { class: 'row', style: 'margin-top:6px' }, h('label', { class: 'small' }, 'Maaş €/hf ', wageIn), yearsSel, relSel,
+        h('button', { class: 'btn small', onclick: () => { const r = negotiate(w, o.id, { wage: Number(wageIn.value) || o.wage, years: Number(yearsSel.value), release: relSel.value as 'yok' | 'dusuk' | 'yuksek' }); toast(r.text, r.result === 'red' ? 'bad' : 'good'); done(); } }, 'Talep et'))) : null,
+    h('div', { class: 'row', style: 'margin-top:8px' },
+      o.status === 'clubRejected'
+        ? [h('button', { class: 'btn small danger', onclick: () => { const r = forceMove(w, o.id); toast(r.text, r.ok ? 'good' : 'bad'); done(); } }, '😤 Transfer için bastır'),
+          h('button', { class: 'btn small', disabled: !!o.swap, onclick: () => { const r = proposeSwap(w, o.id); toast(r.text, r.ok ? 'good' : 'bad'); done(); } }, '🔁 Takas öner')]
+        : h('button', { class: 'btn primary small', onclick: () => { toast(acceptOffer(w, o.id), 'good'); done(); } }, o.bosman ? 'Ön anlaşma imzala' : 'Kabul Et'),
+      h('button', { class: 'btn small', onclick: () => { rejectOffer(w, o.id); rerender(); } }, 'Reddet')));
+}
+
 function transfer(w: World): HTMLElement {
   const offers = w.user.offers;
   return h('div', { class: 'grid2' },
-    h('div', { class: 'card' }, h('h3', null, 'Teklifler'),
-      offers.length ? offers.map((o) => {
-        const c = w.clubs[o.club];
-        const lg = w.leagues.find((l) => l.id === c.league)!;
-        return h('div', { class: 'card', style: 'background:var(--panel2);margin-bottom:8px' },
-          h('b', null, o.type === 'renew' ? `Sözleşme yenileme — ${c.name}` : o.type === 'loan' ? `Kiralık — ${c.name}` : c.name),
-          h('div', { class: 'small muted' }, `${lg.flag} ${lg.name} · itibar ${Math.round(c.rep)} · maaş ${money(o.wage)}/hf · ${o.years} yıl${o.fee ? ` · bonservis ${money(o.fee)}` : ''} · son hafta ${o.expires}`),
-          h('div', { class: 'row', style: 'margin-top:8px' },
-            h('button', { class: 'btn primary small', onclick: () => { toast(acceptOffer(w, o.id), 'good'); autosave(); rerender(); } }, 'Kabul Et'),
-            h('button', { class: 'btn small', onclick: () => { rejectOffer(w, o.id); rerender(); } }, 'Reddet')));
-      }) : h('p', { class: 'muted' }, 'Şu an teklif yok. Transfer dönemleri: yaz (sezon sonu) ve devre arası. İyi performans + şöhret = daha çok teklif.')),
+    contractCard(w),
+    h('div', { class: 'card' }, h('h3', null, `Teklifler (${offers.length})`),
+      offers.length ? offers.map((o) => offerCard(w, o)) : h('p', { class: 'muted' }, 'Şu an teklif yok. Transfer dönemleri: yaz (sezon sonu) ve devre arası; sözleşmenin son 6 ayında bonservissiz ön anlaşma teklifleri gelir. İyi performans + şöhret = daha çok ve daha iyi teklif.'),
+      h('p', { class: 'small muted' }, 'İpucu: Kulübün bonservisi az bulursa bastırabilir (hoca/taraftar ilişkisi zarar görür) ya da alıcı kulüpten takas isteyebilirsin. Serbest kalma bedelini ödeyen kulübü kimse durduramaz.')),
     h('div', { class: 'card' }, h('h3', null, 'Sponsorluklar'),
       w.user.sponsors.map((s) => h('div', null, badge(s.brand, 'green'), ` ${money(s.weekly)}/hf · ${s.req}`)),
       w.user.sponsorOffers.map((s) => h('div', { class: 'card', style: 'background:var(--panel2);margin-top:8px' }, h('b', null, s.brand), h('div', { class: 'small muted' }, `${money(s.weekly)}/hafta · ${s.req}`),

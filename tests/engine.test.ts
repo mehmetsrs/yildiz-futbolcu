@@ -14,7 +14,7 @@ const newWorld = (clubId = 'galatasaray') =>
 describe('dünya üretimi', () => {
   it('tüm ligleri, kulüpleri ve gerçek oyuncuları oluşturur', () => {
     const w = newWorld();
-    expect(w.leagues.length).toBe(19);
+    expect(w.leagues.length).toBe(28); // 10 TR + 9 Avrupa 1. lig + 9 Avrupa 2. lig
     for (const l of w.leagues) expect(Object.values(w.clubs).filter((c) => c.league === l.id).length).toBe(l.size);
     for (const c of Object.values(w.clubs)) expect(c.squad.length).toBeGreaterThanOrEqual(22);
     const osimhen = Object.values(w.players).find((p) => p.ln === 'Osimhen')!;
@@ -88,8 +88,8 @@ describe('tam sezon döngüsü', () => {
     expect(w.week).toBe(1);
     expect(u.age).toBe(18);
     for (const [id, age] of realAges) if (w.players[id]) expect(w.players[id].age).toBe(age + 1);
-    expect(s.promoted.length).toBe(3 + 4 + 8 + 8);
-    expect(s.relegated.length).toBe(3 + 4 + 8 + 8);
+    expect(s.promoted.length).toBe(3 + 4 + 8 + 8 + 21);
+    expect(s.relegated.length).toBe(3 + 4 + 8 + 8 + 21);
     for (const l of w.leagues) expect(Object.values(w.clubs).filter((c) => c.league === l.id).length).toBe(l.size);
     expect(s.youth).toBeGreaterThan(300);
     expect(Object.keys(w.players).length).toBeGreaterThan(totalBefore * 0.9);

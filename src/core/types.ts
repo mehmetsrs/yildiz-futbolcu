@@ -76,7 +76,15 @@ export interface Club {
   staff: ClubStaff;
   unpaid: number; // ödenmeyen maaş haftası
   crisis: boolean; // mali kriz
+  fac?: ClubFacilities;
+  goal?: ClubGoal;
 }
+
+// ---------------------------------------------------------------- Aşama 6: transfer pazarı ve kulüp dünyası
+/** Tesis seviyeleri 1-5: antrenman (gelişim), sağlık (iyileşme/sakatlık), altyapı (genç potansiyeli). */
+export interface ClubFacilities { train: number; med: number; youth: number }
+export type GoalKind = 'sampiyonluk' | 'avrupa' | 'ilkyari' | 'kumede' | 'terfi' | 'genc';
+export interface ClubGoal { kind: GoalKind; text: string; target: number; met?: boolean }
 
 export interface ClubStaff { president: string; coach: string; coachSince: number; security: number; presidentSince: number }
 
@@ -88,7 +96,7 @@ export interface League {
   name: string;
   country: string;
   flag: string;
-  pyramid: string | null; // 'TR' veya null (tek basamak)
+  pyramid: string | null; // piramit (ülke kodu) — aynı piramitteki basamaklar arasında terfi/düşme
   tier: number;
   size: number;
   promote: number; // direkt çıkan
@@ -157,6 +165,31 @@ export interface Offer {
   years: number;
   fee: number;
   expires: number; // hafta
+  bosman?: boolean; // sözleşme bitimine 6 ay kala bonservissiz ön anlaşma
+  signOn?: number; // imza parası
+  goalBonus?: number; // gol başı prim
+  appBonus?: number; // maç başı prim
+  release?: number; // serbest kalma bedeli (0 = yok)
+  buyOption?: number; // kiralık + satın alma opsiyonu bedeli
+  sellOn?: number; // satan kulübün sonraki satıştan payı (%)
+  swap?: number; // takasa eklenen oyuncu
+  rounds?: number; // pazarlık turu
+  patience?: number; // kulübün sabrı
+  status?: 'open' | 'clubRejected';
+  forced?: boolean; // oyuncu bastırdı, kulüp onay verdi
+  note?: string;
+}
+export interface MarketState {
+  valueHist: { season: number; week: number; v: number }[];
+  preAgreed: { club: string; wage: number; years: number; signOn: number; goalBonus: number; appBonus: number; release: number } | null;
+  bonus: { goal: number; app: number };
+  release: number;
+  sellOn: { club: string; pct: number } | null;
+  buyOption: { club: string; fee: number } | null;
+  paid: { apps: number; goals: number };
+  coef: Record<string, number[]>; // ülke → son 5 sezon katsayı puanı
+  goalsLog: string[];
+  bosmanNoticed: number;
 }
 export interface Sponsor { id: string; brand: string; weekly: number; until: number; req: string }
 
@@ -288,6 +321,7 @@ export interface World {
   national?: NationalState;
   locker?: LockerState;
   life?: LifeState;
+  market?: MarketState;
   awards?: { season: string; list: Award[]; ballon: { name: string; club: string; score: number; pid: number }[] }[];
   user: CareerUser;
 }
