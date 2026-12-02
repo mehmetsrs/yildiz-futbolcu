@@ -5,7 +5,10 @@ import { money } from '../../core/util';
 import { userPlayer, userClub } from '../../engine/worldGen';
 import { ovr, clubTargetOvr } from '../../engine/ratings';
 import { standings } from '../../engine/fixtures';
-import { userFixture, playWeek, isSeasonOver } from '../../engine/season';
+import { playWeek, isSeasonOver } from '../../engine/season';
+import { pendingMatch, pendingTeams, simPending } from '../../engine/pending';
+import { clubCupStatus, cupTable } from '../../engine/cups';
+import { nationName, nationFlag, NATIONS, windowWeeks } from '../../engine/national';
 import { TRAINING, LIFESTYLE, EVENTS, CAT_TR, lifestyleOf, attendEvent, type LifestyleCat, train, rest, pressActivity, teamBonding, buyLifestyle, sellLifestyle, acceptOffer, rejectOffer, acceptSponsor, rejectSponsor, terminateContract } from '../../engine/career';
 import { skipTraining } from '../../engine/drama';
 import { matchImportance } from '../../engine/atmosphere';
@@ -45,27 +48,43 @@ const rerender = () => show(hubScreen);
 function home(w: World): HTMLElement {
   const p = userPlayer(w);
   const club = userClub(w);
-  const uf = userFixture(w);
+  const pm = pendingMatch(w);
   const over = isSeasonOver(w);
   const act = (fn: () => string) => () => { toast(fn(), 'info'); rerender(); };
   let matchCard: HTMLElement;
-  if (over) {
-    matchCard = h('div', { class: 'card' }, h('h3', null, 'Sezon tamamlandı'), h('p', null, 'Tüm maçlar oynandı. Sezon sonu: şampiyonlar, terfi/düşme, yaşlanma, emeklilikler ve altyapı.'),
-      h('button', { class: 'btn gold', onclick: () => show(seasonEndScreen) }, '🏁 Sezon Sonu Raporu'));
-  } else if (uf) {
-    const home = w.clubs[uf.fx.h];
-    const away = w.clubs[uf.fx.a];
-    const imp = matchImportance(w, home, away);
-    matchCard = h('div', { class: 'card' },
-      h('h3', null, `Hafta ${w.week} · ${uf.league.name}`),
-      h('div', { class: 'row', style: 'justify-content:center;font-size:20px;font-weight:900;margin:8px 0' },
-        h('span', null, home.name), h('span', { class: 'muted' }, 'vs'), h('span', null, away.name)),
-      h('div', { style: 'text-align:center' }, imp.tags.map((t) => badge(t, t === 'DERBİ' ? 'red' : 'gold')), badge(`🏟️ ${home.stadium} (${home.cap.toLocaleString('tr-TR')})`)),
+  if (pm) {
+    const [hn, an] = pendingTeams(w, pm);
+    let tags: string[];
+    let venue: string;
+    const intl = pm.kind === 'intl';
+    if (pm.kind === 'intl') {
+      const nat = w.national!.nat;
+      const homeNat = pm.tournament ? null : pm.fx.home ? nat : pm.fx.opp;
+      tags = ['MİLLİ MAÇ', pm.fx.comp];
+      venue = pm.tournament ? `${w.national!.tournament!.host}` : `${NATIONS[homeNat!]?.stadium ?? ''}`;
+    } else {
+      const home = w.clubs[pm.homeId], away = w.clubs[pm.awayId];
+      tags = matchImportance(w, home, away, pm.kind === 'cup' ? (pm.cup.kind === 'domestic' ? 'cup' : 'euro') : 'league').tags;
+      venue = pm.kind === 'cup' && pm.tie.neutral ? 'Tarafsız saha (final)' : `${home.stadium} (${home.cap.toLocaleString('tr-TR')})`;
+    }
+    const out = p.inj || (!intl && (p.susp ?? 0) > 0);
+    matchCard = h('div', { class: `card ${pm.kind !== 'league' ? 'cup-card' : ''}` },
+      h('h3', null, over ? `Yaz · ${pm.title}` : `Hafta ${w.week} · ${pm.title}`),
+      h('div', { class: 'row', style: 'justify-content:center;font-size:20px;font-weight:900;margin:8px 0;text-align:center' },
+        h('span', null, hn), h('span', { class: 'muted' }, 'vs'), h('span', null, an)),
+      h('div', { style: 'text-align:center' }, tags.map((t) => badge(t, t === 'DERBİ' ? 'red' : 'gold')), badge(`🏟️ ${venue}`)),
+      pm.kind === 'cup' && pm.round.phase === 'ko' ? h('p', { class: 'small muted', style: 'text-align:center' }, 'Tek maç eleme: berabere biterse uzatma, sonra penaltılar.') : null,
       p.inj ? h('p', { class: 'muted' }, `Sakatsın: ${p.inj.name} — ${p.inj.weeks} hafta.`) : null,
-      (p.susp ?? 0) > 0 ? h('p', null, badge(`🟥 Cezalısın: ${p.susp} maç`, 'red')) : (p.yc ?? 0) === 3 ? h('p', null, badge('🟨 3 sarı kartın var — bir sarı daha cezalı duruma düşürür', 'gold')) : null,
+      !intl && (p.susp ?? 0) > 0 ? h('p', null, badge(`🟥 Cezalısın: ${p.susp} maç`, 'red')) : !intl && (p.yc ?? 0) === 3 ? h('p', null, badge('🟨 3 sarı kartın var — bir sarı daha cezalı duruma düşürür', 'gold')) : null,
       h('div', { class: 'row', style: 'justify-content:center;margin-top:10px' },
-        h('button', { class: 'btn primary', onclick: () => show(matchScreen) }, p.inj || (p.susp ?? 0) > 0 ? '📺 Maçı İzle' : '⚽ Maça Çık'),
-        h('button', { class: 'btn', onclick: () => { playWeek(w); afterWeek(); } }, '⏩ Simüle Et')));
+        h('button', { class: 'btn primary', onclick: () => show(matchScreen) }, out ? '📺 Maçı İzle' : '⚽ Maça Çık'),
+        h('button', { class: 'btn', onclick: () => { if (pm.kind === 'league') playWeek(w); else simPending(w, pm); afterWeek(); } }, '⏩ Simüle Et')),
+      pm.kind !== 'league' && !over ? h('p', { class: 'small muted', style: 'text-align:center' }, 'Bu haftanın lig maçı bu maçtan sonra oynanacak.') : null);
+  } else if (over) {
+    const t = w.national?.tournament;
+    matchCard = h('div', { class: 'card' }, h('h3', null, 'Sezon tamamlandı'), h('p', null, 'Tüm maçlar oynandı. Sezon sonu: şampiyonlar, kupalar, bireysel ödüller, terfi/düşme, yaşlanma, emeklilikler ve altyapı.'),
+      t && t.year === w.season + 1 ? h('p', null, badge(`${t.name}: ${t.stage === 'done' ? t.result ?? '' : w.national!.called ? 'devam ediyor' : 'kadroda değilsin — turnuva simüle edilecek'}`, t.champion ? 'gold' : '')) : null,
+      h('button', { class: 'btn gold', onclick: () => show(seasonEndScreen) }, '🏁 Sezon Sonu Raporu'));
   } else {
     matchCard = h('div', { class: 'card' }, h('h3', null, `Hafta ${w.week}`), h('p', { class: 'muted' }, club ? 'Bu hafta takımının maçı yok.' : 'Kulübün yok. Transfer sekmesindeki teklifleri değerlendir.'),
       h('button', { class: 'btn primary', onclick: () => { playWeek(w); afterWeek(); } }, '⏩ Haftayı Geç'));
@@ -91,18 +110,70 @@ function home(w: World): HTMLElement {
         { label: 'Vazgeç', onClick: () => {} }, { label: 'Feshet', kind: 'danger', onClick: () => { toast(terminateContract(w), 'info'); rerender(); } }]) }, 'Noter ihtarı çek & feshet') : null) : badge('Maaşlar düzenli', 'green')) : null;
   const news = h('div', { class: 'card' }, h('h3', null, 'Haberler'), h('ul', { class: 'news' }, w.user.news.slice(0, 10).map((n) => h('li', null, h('span', { class: 'muted small' }, `${seasonLabel(n.season)} H${n.week} · `), n.text))));
   const head = w.media[0];
-  return h('div', { class: 'grid2' }, matchCard, status, activity, clubCard, head ? paper(head) : null, news);
+  return h('div', { class: 'grid2' }, matchCard, status, cupsCard(w), nationalCard(w), activity, clubCard, head ? paper(head) : null, news);
 }
 
 function afterWeek(): void {
   const w = app.world!;
   autosave();
-  if (isSeasonOver(w)) show(seasonEndScreen);
+  if (isSeasonOver(w) && !pendingMatch(w)) show(seasonEndScreen);
   else rerender();
+}
+
+function cupsCard(w: World): HTMLElement | null {
+  const club = userClub(w);
+  if (!club) return null;
+  const st = clubCupStatus(w, club.id);
+  if (!st.length) return null;
+  return h('div', { class: 'card' }, h('h3', null, '🏆 Kupalar'),
+    h('table', null, st.map(({ cup, status }) => {
+      const next = cup.rounds.find((r) => r.week >= w.week && r.ties.some((t) => !t.played && (t.h === club.id || t.a === club.id)));
+      const tie = next?.ties.find((t) => t.h === club.id || t.a === club.id);
+      return h('tr', null, h('td', null, `${cup.icon} ${cup.name}`), h('td', { class: 'small' }, status),
+        h('td', { class: 'small muted' }, tie ? `${next!.week}. hf: ${tie.h === club.id ? 'vs' : '@'} ${w.clubs[tie.h === club.id ? tie.a : tie.h].short}` : ''));
+    })));
+}
+
+function nationalCard(w: World): HTMLElement | null {
+  const ns = w.national;
+  if (!ns) return null;
+  const nm = `${nationFlag(ns.nat)} ${nationName(ns.nat)}`;
+  const nextWin = windowWeeks(w.maxWeek).find((x) => x >= w.week);
+  const t = ns.tournament;
+  return h('div', { class: 'card' }, h('h3', null, `${nm} Milli Takımı`),
+    h('div', { class: 'small' }, ns.called ? badge('Kadrodasın', 'green') : badge('Kadroda değilsin', ''), ` · ${ns.caps} maç · ${ns.goals} gol · ${ns.assists} asist`),
+    h('div', { class: 'small muted' }, `Teknik direktör: ${ns.coach}${nextWin ? ` · Sonraki milli ara: ${nextWin}. hafta` : ''}`),
+    ns.qualPlayed ? h('div', { class: 'small' }, `Eleme puanı: ${ns.qualPts} (${ns.qualPlayed} maç)`) : null,
+    t ? h('div', { class: 'small' }, badge(`${t.name} (${t.host})`, 'gold'), t.result ? ` ${t.result}` : ' — vize alındı!') : null,
+    ns.log.length ? h('ul', { class: 'news' }, ns.log.slice(0, 4).map((x) => h('li', { class: 'small' }, x))) : null);
 }
 
 function paper(m: World['media'][number]): HTMLElement {
   return h('div', { class: `paper ${m.tone}` }, h('div', { class: 'mast' }, h('span', null, m.paper), h('span', null, `${seasonLabel(m.season)} · ${m.week}. hafta`)), h('h4', null, m.title), h('div', null, m.sub));
+}
+
+function cupView(w: World, id: string): HTMLElement {
+  const cup = (w.cups ?? []).find((c) => c.id === id)!;
+  const me = userClub(w)?.id;
+  const nm = (cid: string) => w.clubs[cid]?.name ?? cid;
+  const tieRow = (t: { h: string; a: string; hg: number; ag: number; played: boolean; et?: boolean; pens?: [number, number]; winner?: string }) =>
+    h('tr', { class: t.h === me || t.a === me ? 'me' : '' },
+      h('td', { class: t.winner === t.h ? 'win' : '' }, nm(t.h)),
+      h('td', { class: 'num' }, t.played ? `${t.hg} - ${t.ag}${t.pens ? ` (P ${t.pens[0]}-${t.pens[1]})` : t.et ? ' (uz.)' : ''}` : '-'),
+      h('td', { class: t.winner === t.a ? 'win' : '' }, nm(t.a)));
+  const ko = cup.rounds.filter((r) => r.phase === 'ko').slice().reverse();
+  const league = cup.rounds.filter((r) => r.phase === 'league');
+  const lastPlayed = [...league].reverse().find((r) => r.ties.some((t) => t.played));
+  const table = cup.table ? cupTable(cup) : [];
+  return h('div', { class: 'grid2' },
+    h('div', { class: 'card', style: 'grid-column:1/-1' }, h('h3', null, `${cup.icon} ${cup.name} ${seasonLabel(cup.season)}`),
+      cup.champion ? h('p', null, badge(`🏆 Şampiyon: ${nm(cup.champion)}`, 'gold')) : h('p', { class: 'small muted' }, `Kalan turlar: ${cup.plan.map((x) => `${x.name} (${x.week}. hf)`).join(' · ') || '—'}${cup.byes.length && cup.kind === 'domestic' ? ` · ${cup.byes.length} takım sonraki turdan katılacak` : ''}`)),
+    ...ko.map((r) => h('div', { class: 'card scroll-x', style: 'grid-column:1/-1' }, h('h3', null, `${r.name} · ${r.week}. hafta`), h('table', { class: 'ties' }, r.ties.slice(0, 64).map(tieRow)), r.ties.length > 64 ? h('p', { class: 'small muted' }, `+${r.ties.length - 64} maç daha`) : null)),
+    table.length ? h('div', { class: 'card scroll-x', style: 'grid-column:1/-1' }, h('h3', null, 'Lig Aşaması'),
+      h('table', null, h('tr', null, ['#', 'Kulüp', 'O', 'G', 'B', 'M', 'Av', 'P'].map((x) => h('th', null, x))),
+        table.map((r, i) => h('tr', { class: [r.club === me ? 'me' : '', i < 8 ? 'promo' : i < 24 ? 'playoff' : 'releg'].join(' ') }, h('td', null, i + 1), h('td', null, nm(r.club)), ...[r.p, r.w, r.d, r.l, `${r.gf}:${r.ga}`, r.pts].map((v) => h('td', { class: 'num' }, v))))),
+      h('p', { class: 'small muted' }, 'Yeşil: Son 16 · Mavi: play-off turu · Kırmızı: elenir')) : null,
+    lastPlayed ? h('div', { class: 'card' }, h('h3', null, lastPlayed.name), h('table', null, lastPlayed.ties.map(tieRow))) : null);
 }
 
 // ------------------------------------------------------------------ OYUNCU
@@ -115,6 +186,7 @@ function player(w: World): HTMLElement {
       p.inj ? h('p', null, badge(`Sakat: ${p.inj.name} (${p.inj.weeks} hf)`, 'red')) : null,
       h('div', { class: 'attr-grid' }, ATTRS.map((k, i) => (p.pos !== 'GK' && k === 'goalkeeping' ? null : bar(`${ATTR_TR[k]} ${w.user.xp[i] > 0.05 ? `(+${Math.round(w.user.xp[i] * 100)}%)` : ''}`, p.a[i], 99))))),
     identity(w),
+    showcase(w),
     h('div', { class: 'card' }, h('h3', null, 'Bu sezon'),
       h('table', null, h('tr', null, ['Maç', 'Gol', 'Asist', 'Ort.', 'Sarı', 'Kırmızı'].map((t) => h('th', null, t))),
         h('tr', null, [p.s.apps, p.s.goals, p.s.assists, avg, p.s.yel, p.s.red].map((v) => h('td', null, v)))),
@@ -125,6 +197,22 @@ function player(w: World): HTMLElement {
     h('div', { class: 'card scroll-x' }, h('h3', null, 'Sezon Geçmişi'),
       h('table', null, h('tr', null, ['Sezon', 'Kulüp', 'Lig', 'M', 'G', 'A', 'Ort', 'GEN'].map((t) => h('th', null, t))),
         w.user.history.map((r) => h('tr', null, [r.season, r.club, r.league, r.apps, r.goals, r.assists, r.avg.toFixed(2), r.ovr].map((v) => h('td', null, v)))))));
+}
+
+function showcase(w: World): HTMLElement {
+  const p = userPlayer(w);
+  const ns = w.national;
+  const medals = p.trophies.filter((t) => t.startsWith('🏅'));
+  const lastBallon = w.awards?.[0];
+  const myRank = lastBallon ? lastBallon.ballon.findIndex((b) => b.pid === p.id) : -1;
+  return h('div', { class: 'card' }, h('h3', null, '🌍 Milli Takım & Ödüller'),
+    ns ? h('table', null,
+      h('tr', null, h('td', null, `${nationFlag(ns.nat)} ${nationName(ns.nat)}`), h('td', null, ns.called ? badge('Kadroda', 'green') : 'Kadro dışı')),
+      h('tr', null, h('td', null, 'Milli maç / gol / asist'), h('td', null, `${ns.caps} / ${ns.goals} / ${ns.assists}`)),
+      ns.firstCall ? h('tr', null, h('td', null, 'İlk davet'), h('td', null, ns.firstCall.replace('-', ' sezonu, hafta '))) : null) : null,
+    h('h3', { style: 'margin-top:12px' }, 'Bireysel ödüller'),
+    medals.length ? h('ul', { class: 'news' }, medals.map((t) => h('li', null, t))) : h('p', { class: 'muted small' }, 'Henüz bireysel ödül yok. Gol krallığı, yılın oyuncusu ve Altın Top seni bekliyor.'),
+    lastBallon ? h('p', { class: 'small' }, `Son Altın Top (${lastBallon.season}): `, h('b', null, lastBallon.ballon[0]?.name ?? '—'), myRank >= 0 ? ` · Sen ${myRank + 1}. oldun` : '') : null);
 }
 
 function identity(w: World): HTMLElement {
@@ -147,9 +235,11 @@ function identity(w: World): HTMLElement {
 // ------------------------------------------------------------------ LİG
 function league(w: World): HTMLElement {
   const club = userClub(w);
-  const sel = h('select', null, w.leagues.map((l) => h('option', { value: l.id, selected: club ? l.id === club.league : l.id === 'tr1' }, `${l.flag} ${l.name}`))) as HTMLSelectElement;
+  const sel = h('select', null, w.leagues.map((l) => h('option', { value: l.id, selected: club ? l.id === club.league : l.id === 'tr1' }, `${l.flag} ${l.name}`)),
+    h('optgroup', { label: 'Kupalar' }, (w.cups ?? []).map((c) => h('option', { value: `cup:${c.id}` }, `${c.icon} ${c.name}`)))) as HTMLSelectElement;
   const box = h('div');
   const draw = () => {
+    if (sel.value.startsWith('cup:')) { box.replaceChildren(cupView(w, sel.value.slice(4))); return; }
     const l = w.leagues.find((x) => x.id === sel.value)!;
     const ls = w.ls[l.id];
     const t = standings(ls);

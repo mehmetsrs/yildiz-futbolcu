@@ -7,7 +7,7 @@ mevcut oyunun kopyası değildir.)
 ```bash
 npm install        # yalnızca geliştirme araçları (çalışma zamanı bağımlılığı YOK)
 npm run dev        # geliştirme sunucusu
-npm test           # 34 birim/entegrasyon testi (motor, maç, VAR, kayıt, denge, Aşama 2)
+npm test           # 44 birim/entegrasyon testi (motor, maç, VAR, kayıt, denge, Aşama 2, Aşama 3)
 npm run build      # dist/ — statik, çevrimdışı PWA (Service Worker dahil)
 ```
 
@@ -92,6 +92,23 @@ yorumcularında (eski hakem yorumcu) özetlenir.
   geriye yardım, serbest rol); rakip hocalar da skora göre taktik değiştirir. Telefonda alttan açılan çekmece.
 - **Tribün sesi**: Web Audio ile çevrimdışı sentez — uğultu son dakikalarda ve yakın skorda yükselir; gol kükremesi, "uuuh", ıslık, davul, hakem düdüğü.
 
+## 6c. Aşama 3 — tamamlandı (v3)
+- **Ulusal kupalar** (`engine/cups.ts`): Türkiye Kupası 1.–4. basamaktan 138 takımla (üst sıradakiler bay geçer, alt lig takımı ev sahibi);
+  diğer 9 ülkede FA Cup, Copa del Rey, Coppa Italia, DFB-Pokal, Coupe de France, KNVB Beker, Taça de Portugal, Belçika ve Çekya kupaları.
+  Tek maç eleme, uzatma, penaltılar; "DEV AVLADI" manşetleri. Kupa galibi Avrupa Ligi'ne gider.
+- **Avrupa kupaları**: Şampiyonlar Ligi / Avrupa Ligi / Konferans Ligi — lig sırası + ülke kontenjanı ile 36'şar takım, 8 maçlık lig aşaması
+  (aynı ülke eşleşmesi yok), 9–24 play-off, ilk 8 son 16'da, tek maç eleme ve tarafsız sahada final; tarafsız hakem, "AVRUPA GECESİ" atmosferi, para ödülleri.
+- **Canlı uzatma ve oynanabilir penaltı atışları**: 105+ / 120+ uzatmaları, uzatmada ek pozisyon anları; atışlarda sıra sana gelince
+  penaltıyı kendin atarsın, diğer atışlar aynı fizik motoruyla canlı oynanır (atıcı adı ve forma renkleriyle), skor tablosu, ani ölüm.
+- **Milli takım** (`engine/national.ts`): 42 ülke, form/güç/şöhrete göre 26 kişilik kadro daveti (ara hafta başında), Uluslar Ligi,
+  EURO / Dünya Kupası elemeleri, vize (ev sahibi / grup / play-off), yaz turnuvası: grup + son 16 → final (EURO 2028, Dünya Kupası 2030, EURO 2032 Türkiye-İtalya).
+  Milli maçlar kulüp istatistiğine ve kart cezalarına yazılmaz; ilk davet, ilk maç ve ilk gol haber/manşet olur.
+- **Bireysel ödüller** (`engine/awards.ts`): her ligde Gol Kralı, Asist Kralı, Yılın Oyuncusu, Yılın Genç Oyuncusu; 10 büyük ligden Altın Top ilk 10 oylaması.
+  Ödüller vitrine (🏅) ve şöhrete işlenir, sezon sonu raporunda gösterilir.
+- **Haftalık akış** (`engine/pending.ts`): aynı haftada milli maç → kupa → lig sırasıyla oynanır; her biri canlı oynanabilir veya simüle edilebilir.
+- Ana sayfada kupa ve milli takım kartları, Lig sekmesinde kupa eşleşmeleri ve Avrupa lig aşaması tablosu, Oyuncu sekmesinde milli takım ve ödül vitrini.
+- Kayıt sürümü 3: eski kayıtlara kupalar ve milli takım otomatik eklenir.
+
 ## 7. Yol haritası (sonraki aşamalar)
 
 **Aşama 2 — Maç derinliği ve saha koşulları** ✅ (kalanlar: kaleci kariyeri, savunma anları, interaktif korner)
@@ -104,7 +121,7 @@ yorumcularında (eski hakem yorumcu) özetlenir.
 - **Saha kenarı taktik iletişimi:** öndeyken vakit eritme/kontra, gerideyken yüksek pres ve kanat/ceza sahası yüklenmesi; oyuncunun maç içinde geçici olarak başka bir role kayması.
 - **Oyuncu stili ve imza hareketler:** her oyuncuya (kullanıcı dahil) bir imza (uzak direğe plase, son dakika kafası, soğukkanlı penaltı, uzun pasla asist); imza pozisyonlarında bonus ve özel anlatım.
 
-**Aşama 3 — Kupalar, Avrupa ve milli takım**
+**Aşama 3 — Kupalar, Avrupa ve milli takım** ✅
 - Türkiye Kupası ve kura çekimi; Şampiyonlar Ligi/Avrupa Ligi/Konferans Ligi (lig sıralamasından katılım), özel Avrupa gecesi ekranları.
 - Milli takım daveti (form + güç + şöhret), eleme maçları, büyük turnuva kadrosu.
 - Bireysel ödüller (Gol Kralı, Yılın Oyuncusu, Altın Top) ve ödül vitrini.

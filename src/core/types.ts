@@ -99,6 +99,40 @@ export interface League {
 }
 
 export interface Fixture { w: number; h: string; a: string; hg: number; ag: number; played: boolean }
+
+// ---------------------------------------------------------------- KUPALAR
+export type CupKind = 'domestic' | 'ucl' | 'uel' | 'uecl';
+export interface CupTie { h: string; a: string; hg: number; ag: number; played: boolean; et?: boolean; pens?: [number, number]; winner?: string; neutral?: boolean }
+export interface CupRound { name: string; week: number; ties: CupTie[]; phase: 'league' | 'ko' }
+export interface Cup {
+  id: string; name: string; short: string; kind: CupKind; country?: string; icon: string;
+  season: number;
+  rounds: CupRound[];
+  /** sonraki turların haftaları (kura çekilince tura dönüşür) */
+  plan: { name: string; week: number }[];
+  byes: string[]; // ilk turu pas geçenler (ikinci tura eklenir)
+  table?: TableRow[]; // Avrupa lig aşaması
+  champion?: string;
+  prize: number; // tur başı ödül (€)
+}
+
+// ---------------------------------------------------------------- MİLLİ TAKIM
+export interface IntlFixture { week: number; opp: string; comp: string; home: boolean; played: boolean; gf: number; ga: number; userPlayed?: boolean; userGoals?: number; pens?: [number, number]; stage?: string }
+export interface Tournament { name: string; year: number; host: string; stage: 'group' | 'ko' | 'done'; group: string[]; groupTable: TableRow[]; fixtures: IntlFixture[]; result?: string; champion?: string }
+export interface NationalState {
+  nat: string;
+  coach: string;
+  caps: number; goals: number; assists: number;
+  called: boolean;
+  squad: number[];
+  firstCall?: string;
+  qualPts: number; qualPlayed: number;
+  fixtures: IntlFixture[];
+  tournament: Tournament | null;
+  log: string[];
+}
+
+export interface Award { title: string; league: string; name: string; club: string; value: string; pid: number }
 export interface TableRow { club: string; p: number; w: number; d: number; l: number; gf: number; ga: number; pts: number; form: string }
 export interface LeagueState { id: string; fixtures: Fixture[]; table: TableRow[]; rounds: number }
 
@@ -141,6 +175,8 @@ export interface MatchReport {
   attendance: number;
   tags: string[];
   xg?: [number, number];
+  pens?: [number, number];
+  et?: boolean;
   shots?: [number, number];
   userXg?: number;
   referee?: string;
@@ -194,6 +230,9 @@ export interface World {
   honours: { season: string; league: string; club: string }[];
   media: Headline[];
   refs?: Referee[];
+  cups?: Cup[];
+  national?: NationalState;
+  awards?: { season: string; list: Award[]; ballon: { name: string; club: string; score: number; pid: number }[] }[];
   user: CareerUser;
 }
 

@@ -160,3 +160,23 @@ tr.releg td:first-child { box-shadow: inset 3px 0 #ff5a5f; }
   .side.open .side-close { display: block; }
 }
 .side-close { display: none; align-self: flex-end; }
+
+/* ---- Aşama 3: kupalar, penaltılar, ödüller ---- */
+.cup-card { border-color: var(--gold, #ffb000); box-shadow: 0 0 0 1px rgba(255,176,0,.25) inset; }
+td.win { font-weight: 800; }
+.so-ui { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); background: rgba(8,14,24,.86); color: #fff; border: 1px solid rgba(255,255,255,.18); border-radius: 12px; padding: 10px 14px; min-width: 260px; max-width: calc(100% - 20px); font-size: 14px; z-index: 5; pointer-events: none; }
+.so-head { font-weight: 900; letter-spacing: .08em; text-align: center; margin-bottom: 6px; color: #ffcf4a; }
+.so-row { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.so-row b:first-child { width: 44px; }
+.so-score { margin-left: auto; font-size: 18px; }
+.so-dot { width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(255,255,255,.4); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 900; }
+.so-dot.in { background: #1fa855; border-color: #1fa855; }
+.so-dot.out { background: #d33; border-color: #d33; }
+.so-next { margin-top: 6px; font-size: 12px; text-align: center; opacity: .9; }
+.ballon tr.me td { background: rgba(255,176,0,.18); }
+@media (max-width: 600px) { .so-ui { min-width: 0; width: calc(100% - 20px); font-size: 12px; padding: 8px; } .so-dot { width: 16px; height: 16px; } }
+
+table.ties { width: 100%; }
+table.ties td:nth-child(2) { text-align: center; white-space: nowrap; width: 9em; }
+table.ties td:nth-child(3) { text-align: right; }
+@media (max-width: 600px) { .so-ui { bottom: 74px; } }

@@ -6,7 +6,7 @@ import { matchConditions, type Conditions } from '../engine/conditions';
 import { assignReferee, cardRatePerMin, dissent, refereeAftermath, refStyle, serveSuspensions } from '../engine/referee';
 import { SIGS, setPieceOrder } from '../engine/identity';
 import { reviewIncident, randomIncident, logItem, offsideScene, boxScene, type VarDecision, type VarIncident } from '../engine/var';
-import { buildAtmosphere, matchImportance, type Atmosphere, type Importance } from '../engine/atmosphere';
+import { buildAtmosphere, matchImportance, type Atmosphere, type Importance, type CompKind } from '../engine/atmosphere';
 import { applyResult } from '../engine/fixtures';
 import { punditComments, userHeadline } from '../engine/drama';
 import { addNews } from '../engine/career';
@@ -37,7 +37,22 @@ export type LiveEvent =
   | { type: 'flares'; minute: number; team: Side }
   | { type: 'card'; minute: number; team: Side; kind: 'Y' | 'R'; user: boolean }
   | { type: 'chance'; minute: number; team: Side }
-  | { type: 'half' | 'full'; minute: number };
+  | { type: 'half' | 'full' | 'et' | 'shootout'; minute: number };
+
+/** Kupa / Avrupa / milli maç seçenekleri. */
+export interface MatchOpts {
+  kind?: CompKind;
+  knockout?: boolean; // berabere biterse uzatma + penaltılar
+  neutral?: boolean; // tarafsız saha (final)
+  label?: string; // ör. "Türkiye Kupası · Son 16"
+  homeClub?: Club; awayClub?: Club; // milli maç için geçici takım nesneleri
+  lineups?: [Lineup, Lineup];
+  userSide?: Side;
+  national?: boolean;
+}
+
+export interface ShootoutKick { side: Side; name: string; scored: boolean; user: boolean }
+export interface Shootout { first: Side; order: Record<Side, Player[]>; idx: Record<Side, number>; kicks: ShootoutKick[]; score: [number, number]; done: boolean }
 
 export class LiveMatch {
   readonly rng: Rng;
@@ -51,7 +66,9 @@ export class LiveMatch {
   readonly atm: Atmosphere;
   status: 'start' | 'sub' | 'out';
   minute = 0;
-  added = [0, 0];
+  added = [0, 0, 0, 0];
+  readonly opts: MatchOpts;
+  shootout: Shootout | null = null;
   half = 1;
   hg = 0;
   ag = 0;
@@ -94,30 +111,32 @@ export class LiveMatch {
   readonly captain: boolean;
   readonly tier: number;
 
-  constructor(readonly w: World, homeId: string, awayId: string, readonly comp: string) {
+  constructor(readonly w: World, homeId: string, awayId: string, readonly comp: string, opts: MatchOpts = {}) {
+    this.opts = opts;
     this.rng = new Rng(w.rng ^ (w.week * 2654435761));
-    this.home = w.clubs[homeId];
-    this.away = w.clubs[awayId];
+    this.home = opts.homeClub ?? w.clubs[homeId];
+    this.away = opts.awayClub ?? w.clubs[awayId];
     this.user = w.players[w.user.playerId];
-    this.userSide = this.user.club === homeId ? 'home' : 'away';
-    this.hl = selectLineup(w, this.home);
-    this.al = selectLineup(w, this.away);
-    serveSuspensions(w, this.home);
-    serveSuspensions(w, this.away);
+    this.userSide = opts.userSide ?? (this.user.club === homeId ? 'home' : 'away');
+    this.hl = opts.lineups?.[0] ?? selectLineup(w, this.home);
+    this.al = opts.lineups?.[1] ?? selectLineup(w, this.away);
+    if (!opts.national) { serveSuspensions(w, this.home); serveSuspensions(w, this.away); }
     const myL = this.userSide === 'home' ? this.hl : this.al;
     const inXI = myL.xi.some((p) => p.id === this.user.id);
     const benchIdx = myL.bench.findIndex((p) => p.id === this.user.id);
-    this.status = this.user.inj || (this.user.susp ?? 0) > 0 ? 'out' : inXI ? 'start' : benchIdx >= 0 && benchIdx < 7 ? 'sub' : 'out';
+    this.status = this.user.inj || (!opts.national && (this.user.susp ?? 0) > 0) ? 'out' : inXI ? 'start' : benchIdx >= 0 && benchIdx < 7 ? 'sub' : 'out';
     this.userOn = this.status === 'start';
     this.userFit = this.user.fit;
     if (this.status === 'sub') this.userEnter = this.rng.int(58, 78);
-    this.imp = matchImportance(w, this.home, this.away, comp === 'league' ? 'league' : 'final');
+    this.imp = matchImportance(w, this.home, this.away, opts.kind ?? (comp === 'league' ? 'league' : 'final'));
+    if (opts.neutral && !this.imp.tags.includes('FİNAL')) { this.imp.tags.push('FİNAL'); this.imp.score = Math.min(1, this.imp.score + 0.4); }
     this.atm = buildAtmosphere(this.home, this.imp, this.rng);
     this.tier = w.leagues.find((l) => l.id === this.home.league)?.tier ?? 1;
     this.cond = matchConditions(this.home, w.week, w.maxWeek, this.rng, this.imp.score);
-    this.ref = assignReferee(w, this.home, this.tier, this.imp.score, this.rng);
+    this.ref = assignReferee(w, this.home, this.tier, this.imp.score, this.rng, opts.kind === 'euro' || opts.kind === 'national' ? this.away : undefined);
     this.captain = !!w.user.captain;
-    const [lh, la] = expectedGoals(this.hl, this.al);
+    if (opts.neutral) this.atm.homeBoost = 0;
+    const [lh, la] = expectedGoals(this.hl, this.al, !!opts.neutral);
     this.lambdas = [lh * (1 + this.atm.homeBoost) * this.cond.goalMul, la * (1 - this.atm.homeBoost * 0.5) * this.cond.goalMul];
     // kullanıcı anları
     const posBase: Record<string, number> = { ST: 5, W: 5, AM: 5, CM: 4, DM: 3, FB: 3, CB: 3, GK: 0 };
@@ -136,7 +155,8 @@ export class LiveMatch {
     const onPitch = [...myL.xi, this.user];
     this.isPenTaker = setPieceOrder(w, onPitch, 'pen')[0]?.id === this.user.id;
     this.isFkTaker = setPieceOrder(w, onPitch, 'fk')[0]?.id === this.user.id;
-    this.added = [this.rng.int(1, 3), this.rng.int(3, 6)];
+    this.added = [this.rng.int(1, 3), this.rng.int(3, 6), this.rng.int(0, 1), this.rng.int(1, 2)];
+    if (opts.label) this.say(0, opts.label);
     this.say(0, `${this.home.stadium} — ${this.atm.attendance.toLocaleString('tr-TR')} seyirci. ${this.imp.tags.join(' · ') || 'Lig maçı'}`);
     if (this.atm.choreo.length) this.say(0, `Tribünlerde muhteşem ${this.atm.choreo.map((c) => c.kind).join(' ve ')} koreografisi!`);
     this.say(0, `Hava: ${this.cond.label}`);
@@ -149,13 +169,16 @@ export class LiveMatch {
   get userName() { return `${this.user.fn} ${this.user.ln}`.trim(); }
   get myLineup() { return this.userSide === 'home' ? this.hl : this.al; }
   get oppLineup() { return this.userSide === 'home' ? this.al : this.hl; }
-  get maxMinute() { return this.half === 1 ? 45 + this.added[0] : 90 + this.added[1]; }
+  get maxMinute() { return [45, 90, 105, 120][this.half - 1] + this.added[this.half - 1]; }
+  /** Dakikanın ait olduğu devre (uzatmalar 3 ve 4). */
+  halfOf(eff: number) { return eff <= 45 ? 1 : eff <= 90 ? 2 : eff <= 105 ? 3 : 4; }
 
   minuteLabel(m = this.minute): string {
-    if (this.half === 1 && m > 45) return `45+${m - 45}'`;
-    if (this.half === 2 && m > 90) return `90+${m - 90}'`;
+    const base = [45, 90, 105, 120][this.half - 1];
+    if (m > base) return `${base}+${m - base}'`;
     return `${m}'`;
   }
+  get inExtraTime() { return this.half >= 3; }
 
   private say(minute: number, text: string, team?: Side, important = false) {
     this.events.push({ minute, text, team });
@@ -174,8 +197,28 @@ export class LiveMatch {
       this.say(45, `İlk yarı sona erdi: ${this.home.short} ${this.hg}-${this.ag} ${this.away.short}`);
       return;
     }
-    if (this.half === 2 && m > this.maxMinute) { this.finish(); return; }
-    const eff = this.half === 1 ? Math.min(m, 45) : Math.min(m, 90);
+    if (this.shootout) return;
+    if (this.half === 2 && m > this.maxMinute) {
+      if (this.opts.knockout && this.hg === this.ag) {
+        this.half = 3; this.minute = 90;
+        this.queue.push({ type: 'et', minute: 90 });
+        this.say(90, `Normal süre ${this.hg}-${this.ag} bitti — UZATMALAR oynanacak!`, undefined, true);
+        if (this.userOn && this.rng.chance(0.75)) this.momentMinutes.push(this.rng.int(93, 117));
+        return;
+      }
+      this.finish(); return;
+    }
+    if (this.half === 3 && m > this.maxMinute) {
+      this.half = 4; this.minute = 105;
+      this.queue.push({ type: 'half', minute: 105 });
+      this.say(105, `Uzatmaların ilk yarısı bitti: ${this.home.short} ${this.hg}-${this.ag} ${this.away.short}`);
+      return;
+    }
+    if (this.half === 4 && m > this.maxMinute) {
+      if (this.hg === this.ag) { this.startShootout(); return; }
+      this.finish(); return;
+    }
+    const eff = Math.min(m, [45, 90, 105, 120][this.half - 1]);
     // oyuncu girişi / çıkışı
     if (this.status === 'sub' && !this.userOn && !this.userLeave && eff >= this.userEnter) {
       this.userOn = true;
@@ -192,7 +235,7 @@ export class LiveMatch {
     this.flow *= 0.985;
     if (m % 5 === 0) this.coachAI(eff);
     // taraftar olayları
-    if (this.atm.invaderMinute === eff && this.half === (eff <= 45 ? 1 : 2) && this.once('inv')) {
+    if (this.atm.invaderMinute === eff && this.half === this.halfOf(eff) && this.once('inv')) {
       this.queue.push({ type: 'invader', minute: m });
       this.say(m, 'Bir taraftar sahaya girdi! Güvenlik görevlileri peşinde, oyun durdu.', undefined, true);
       this.added[this.half - 1]++;
@@ -203,7 +246,7 @@ export class LiveMatch {
       this.say(m, `${(t === 'home' ? this.home : this.away).short} tribününde meşaleler yakıldı! Duman sahayı kapladı.`, t);
     }
     // kullanıcı anı
-    if (this.userOn && this.momentMinutes.includes(eff) && this.half === (eff <= 45 ? 1 : 2) && this.once('m' + eff)) {
+    if (this.userOn && this.momentMinutes.includes(eff) && this.half === this.halfOf(eff) && this.once('m' + eff)) {
       const kind = this.pickMomentKind();
       this.us.moments++;
       this.queue.push({ type: 'moment', minute: m, kind });
@@ -434,7 +477,7 @@ export class LiveMatch {
     else if (s.id !== this.user.id && s.sig && this.rng.chance(0.3)) this.say(m, `İmza hareketi: ${s.ln}'in ${SIGS[s.sig].call}!`, side);
     const byUser = s.id === this.user.id;
     this.queue.push({ type: 'goal', minute: m, team: side, scorer: `${s.fn} ${s.ln}`.trim(), byUser });
-    const astP = ast != null ? [...this.hl.xi, ...this.al.xi, this.user].find((p) => p.id === ast) : null;
+    const astP = ast != null ? [...this.hl.xi, ...this.al.xi, ...this.hl.bench, ...this.al.bench, this.user].find((p) => p.id === ast) : null;
     this.say(m, `GOL! ${s.fn} ${s.ln} (${(side === 'home' ? this.home : this.away).short})${astP ? ` — asist: ${astP.fn} ${astP.ln}` : ''}  ${this.home.short} ${this.hg}-${this.ag} ${this.away.short}`, side, true);
   }
 
@@ -561,7 +604,7 @@ export class LiveMatch {
     if (this.status === 'out') return 0;
     const start = this.status === 'sub' ? this.userEnter : 0;
     if (this.status === 'sub' && !this.userOn && !this.userLeave) return 0;
-    const end = this.userLeave || 90;
+    const end = this.userLeave || (this.half >= 3 ? 120 : 90);
     return Math.max(0, end - start);
   }
 
@@ -574,13 +617,14 @@ export class LiveMatch {
     const w = this.w;
     const played = this.minutesPlayed > 0;
     const rating = this.userRating;
-    recordMatch(this.hl, this.al, this.hg, this.ag, this.goals, this.rng, { pid: this.user.id, rating, played, fitAfter: this.userFit }, this.cards);
+    if (this.opts.national) { this.user.fit = clamp(this.userFit, 10, 100); }
+    else recordMatch(this.hl, this.al, this.hg, this.ag, this.goals, this.rng, { pid: this.user.id, rating, played, fitAfter: this.userFit }, this.cards);
     if (this.userCard === 'R') addNews(w, `Kırmızı kart gördün; ${this.user.susp ?? 1} maç cezalısın.`);
     else if (this.userCard === 'Y' && (this.user.susp ?? 0) > 0) addNews(w, 'Sarı kart cezası: 4. sarı kartını gördün, bir sonraki maçta yoksun.');
     if (this.sigGoals) w.user.sigGoals = (w.user.sigGoals ?? 0) + this.sigGoals;
-    const ls = w.ls[this.home.league];
+    const ls = this.comp === 'league' ? w.ls[this.home.league] : undefined;
     const fx = ls?.fixtures.find((f) => f.w === w.week && f.h === this.home.id && f.a === this.away.id && !f.played);
-    if (fx) applyResult(ls, fx, this.hg, this.ag);
+    if (ls && fx) applyResult(ls, fx, this.hg, this.ag);
     // kullanıcı ilişkileri
     const u = w.user;
     const myGd = this.userSide === 'home' ? this.hg - this.ag : this.ag - this.hg;
@@ -597,13 +641,14 @@ export class LiveMatch {
       userRating: rating, userGoals: this.us.goals, userAssists: this.us.assists, userShots: this.us.shots, userOnTarget: this.us.onTarget,
       minutes: this.minutesPlayed, events: this.events.filter((e) => e.minute > 0).slice(-60), varLog: this.varLog,
       scorers: this.goals.map((g) => {
-        const pl = w.players[g.pid];
+        const pl = w.players[g.pid] ?? [...this.hl.xi, ...this.hl.bench, ...this.al.xi, ...this.al.bench].find((x) => x.id === g.pid);
         return { minute: g.minute, name: pl ? `${pl.fn} ${pl.ln}`.trim() : '?', team: g.team };
       }),
       pundits: [], attendance: this.atm.attendance, tags: this.imp.tags,
       xg: [Math.round(this.xg[0] * 100) / 100, Math.round(this.xg[1] * 100) / 100], shots: [...this.shots] as [number, number], userXg: Math.round(this.userXg * 100) / 100,
       referee: `${this.ref.name} (${refStyle(this.ref)})`, conditions: this.cond.label, userCard: this.userCard, flowPeak: Math.round(this.flowPeak),
       sigGoals: this.sigGoals, tactics: this.tacticLog.slice(),
+      et: this.half >= 3, pens: this.shootout ? [...this.shootout.score] as [number, number] : undefined,
     };
     report.pundits = punditComments(report, this.userName, this.rng);
     userHeadline(w, report, this.userName, this.rng);
@@ -617,7 +662,86 @@ export class LiveMatch {
     return report;
   }
 
+  // ---------------------------------------------------------------- PENALTI ATIŞLARI
+  private startShootout() {
+    const order = (lu: Lineup, side: Side): Player[] => {
+      const onPitch = lu.xi.filter((p) => p.pos !== 'GK' && !(this.cards.some((c) => c.pid === p.id && c.kind !== 'Y')));
+      if (side === this.userSide && this.userOn && !onPitch.some((p) => p.id === this.user.id)) onPitch.push(this.user);
+      if (side === this.userSide && !this.userOn) return setPieceOrder(this.w, onPitch.filter((p) => !p.user), 'pen');
+      return setPieceOrder(this.w, onPitch, 'pen');
+    };
+    const first: Side = this.rng.chance(0.5) ? 'home' : 'away';
+    this.shootout = { first, order: { home: order(this.hl, 'home'), away: order(this.al, 'away') }, idx: { home: 0, away: 0 }, kicks: [], score: [0, 0], done: false };
+    this.queue.push({ type: 'shootout', minute: this.minute });
+    this.say(this.minute, `Uzatmalar da ${this.hg}-${this.ag} bitti — PENALTI ATIŞLARI! Yazı-turayı ${(first === 'home' ? this.home : this.away).short} kazandı, ilk atış onlarda.`, undefined, true);
+  }
+
+  /** Sıradaki atıcı (null: atışlar bitti). */
+  nextKicker(): { side: Side; taker: Player; isUser: boolean } | null {
+    const so = this.shootout;
+    if (!so || so.done) return null;
+    const n = so.kicks.length;
+    const side: Side = n % 2 === 0 ? so.first : so.first === 'home' ? 'away' : 'home';
+    const list = so.order[side];
+    const taker = list[so.idx[side] % Math.max(1, list.length)];
+    return { side, taker, isUser: !!taker?.user && side === this.userSide };
+  }
+
+  /** Bir atışın sonucunu işler ve bitiş koşulunu kontrol eder. */
+  recordKick(scored: boolean): ShootoutKick | null {
+    const k = this.nextKicker();
+    const so = this.shootout;
+    if (!k || !so) return null;
+    so.idx[k.side]++;
+    const kick: ShootoutKick = { side: k.side, name: k.taker ? k.taker.ln : '?', scored, user: k.isUser };
+    so.kicks.push(kick);
+    if (scored) so.score[k.side === 'home' ? 0 : 1]++;
+    if (k.isUser) {
+      if (scored) { this.addFlow(15); this.us.adj += 0.2; } else { this.us.adj -= 0.4; this.addFlow(-25); }
+    }
+    this.say(this.minute, `Penaltı ${so.kicks.length}: ${kick.name} (${(k.side === 'home' ? this.home : this.away).short}) ${scored ? 'GOL ✓' : 'KAÇIRDI ✗'} — ${so.score[0]}-${so.score[1]}`, k.side, k.isUser);
+    // bitiş: ilk 5'er atış içinde yetişilemez fark veya ani ölümde eşit atışta fark
+    const kh = so.idx.home, ka = so.idx.away;
+    const [sh, sa] = so.score;
+    if (kh <= 5 && ka <= 5) {
+      if (sh + (5 - kh) < sa || sa + (5 - ka) < sh) so.done = true;
+    } else if (kh === ka && sh !== sa) so.done = true;
+    if (kh === 5 && ka === 5 && sh !== sa) so.done = true;
+    if (so.done) {
+      const won = (sh > sa) === (this.userSide === 'home');
+      this.say(this.minute, `${(sh > sa ? this.home : this.away).name} penaltılarda ${Math.max(sh, sa)}-${Math.min(sh, sa)} kazandı!`, sh > sa ? 'home' : 'away', true);
+      if (this.status !== 'out') this.w.user.fans = clamp(this.w.user.fans + (won ? 3 : -1), 0, 100);
+    }
+    return kick;
+  }
+
+  /** YZ atışı olasılığı (atıcı vs kaleci). */
+  aiKickProb(side: Side, taker: Player | undefined): number {
+    const gkLu = side === 'home' ? this.al : this.hl;
+    const g = gkLu.xi.find((p) => p.pos === 'GK');
+    const sudden = (this.shootout?.kicks.length ?? 0) >= 10 ? 0.03 : 0;
+    const t = taker ? taker.a[A.shooting] + taker.a[A.composure] + (taker.sig === 'penalti' ? 12 : 0) : 120;
+    return clamp(0.75 + (t - 130) / 500 - ((g?.a[A.goalkeeping] ?? 60) - 60) / 700 - sudden, 0.5, 0.93);
+  }
+
+  /** Atışları tamamen simüle eder (otomatik oynatma / sona atla). */
+  simulateShootout(userProb?: number): void {
+    let guard = 0;
+    while (this.shootout && !this.shootout.done && guard++ < 60) {
+      const k = this.nextKicker()!;
+      const p = k.isUser && userProb != null ? userProb : this.aiKickProb(k.side, k.taker);
+      this.recordKick(this.rng.chance(p));
+    }
+  }
+
   /** Senaryolar için takım arkadaşı / rakip bilgisi. */
+  /** Penaltı atışında savunan takımın kalecisi. */
+  shootoutKeeper(kickSide: Side): DefInfo {
+    const lu = kickSide === 'home' ? this.al : this.hl;
+    const g = lu.xi.find((p) => p.pos === 'GK') ?? lu.xi[0];
+    return { num: 1, name: g ? g.ln : 'Kaleci', ovr: g ? ovr(g) : 50 };
+  }
+
   momentCast(): { mates: MateInfo[]; defs: DefInfo[]; gk: DefInfo } {
     const my = this.myLineup;
     const opp = this.oppLineup;

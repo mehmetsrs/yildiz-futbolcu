@@ -13,13 +13,17 @@ export const isDerby = (a: string, b: string) => DERBIES.some(([x, y]) => (x ===
 
 export interface Importance { score: number; tags: string[]; derby: boolean }
 
-export function matchImportance(w: World, home: Club, away: Club, comp: 'league' | 'playoff' | 'final' = 'league'): Importance {
+export type CompKind = 'league' | 'playoff' | 'final' | 'cup' | 'euro' | 'national';
+export function matchImportance(w: World, home: Club, away: Club, comp: CompKind = 'league'): Importance {
   const tags: string[] = [];
   let s = 0.15;
   const derby = isDerby(home.id, away.id);
   if (derby) { s += 0.45; tags.push('DERBİ'); }
   if (comp === 'playoff') { s += 0.5; tags.push('PLAY-OFF'); }
   if (comp === 'final') { s += 0.7; tags.push('FİNAL'); }
+  if (comp === 'cup') { s += 0.15; tags.push('KUPA'); }
+  if (comp === 'euro') { s += 0.4; tags.push('AVRUPA GECESİ'); }
+  if (comp === 'national') { s += 0.45; tags.push('MİLLİ MAÇ'); }
   const ls = w.ls[home.league];
   if (ls && comp === 'league' && home.league === away.league) {
     const table = standings(ls);

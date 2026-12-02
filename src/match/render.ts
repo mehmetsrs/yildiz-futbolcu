@@ -53,6 +53,8 @@ export class Renderer {
     });
   }
 
+  /** Penaltı atışlarında YZ atıcının adı (null: kullanıcı). */
+  takerLabel: string | null = null;
   constructor(public canvas: HTMLCanvasElement, public atm: Atmosphere, public col: SceneColors) {
     this.ctx = canvas.getContext('2d')!;
     this.buildCrowd();
@@ -534,7 +536,7 @@ export class Renderer {
     for (const d of st.defs) this.drawPlayer(d, oc, oe);
     this.drawPlayer(st.gk, '#1fb5a8', '#0b4a44');
     st.mates.forEach((m, i) => this.drawPlayer(m, uc, ue, false, `${i + 1} · ${m.name}`));
-    this.drawPlayer(st.user, uc, ue, true, this.armband ? 'SEN ©' : 'SEN');
+    this.drawPlayer(st.user, uc, ue, true, this.takerLabel ?? (this.armband ? 'SEN ©' : 'SEN'));
     // kafa nişanı
     if (st.kind === 'header') {
       ctx.strokeStyle = '#ffd400';

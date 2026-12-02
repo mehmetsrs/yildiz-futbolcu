@@ -11,7 +11,11 @@ export interface Lineup { xi: Player[]; bench: Player[]; att: number; def: numbe
 /** En iyi 11'i seçer. Kullanıcının teknik direktörle ilişkisi seçimi etkiler. */
 export function selectLineup(world: World, club: Club): Lineup {
   const pool = club.squad.map((id) => world.players[id]).filter((p) => p && !p.inj && !(p.susp && p.susp > 0));
-  const score = (p: Player) => effective(p) + (p.user ? 4 + (world.user.managerRel - 50) * 0.15 : 0);
+  return lineupFromPool(pool, (p) => effective(p) + (p.user ? 4 + (world.user.managerRel - 50) * 0.15 : 0));
+}
+
+/** Verilen oyuncu havuzundan 4-2-3-1 ilk 11 + yedekler (milli takım için de kullanılır). */
+export function lineupFromPool(pool: Player[], score: (p: Player) => number = effective): Lineup {
   const used = new Set<number>();
   const xi: Player[] = [];
   for (const pos of FORMATION) {
@@ -35,8 +39,8 @@ export function selectLineup(world: World, club: Club): Lineup {
 
 export function expectedGoals(home: Lineup, away: Lineup, neutral = false): [number, number] {
   const hAdv = neutral ? 0 : 0.17;
-  const lh = 1.28 * Math.exp((home.att - away.def) * 0.034 + (home.mid - away.mid) * 0.015 + hAdv);
-  const la = 1.06 * Math.exp((away.att - home.def) * 0.034 + (away.mid - home.mid) * 0.015);
+  const lh = 1.25 * Math.exp((home.att - away.def) * 0.034 + (home.mid - away.mid) * 0.015 + hAdv);
+  const la = 1.04 * Math.exp((away.att - home.def) * 0.034 + (away.mid - home.mid) * 0.015);
   return [clamp(lh, 0.15, 4.5), clamp(la, 0.15, 4.5)];
 }
 

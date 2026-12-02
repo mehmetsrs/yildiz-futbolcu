@@ -39,8 +39,12 @@ export function ensureReferees(w: World): Referee[] {
 }
 
 /** Maça hakem atar: önem arttıkça daha kaliteli hakem; alt liglerde düşük puanlılar. */
-export function assignReferee(w: World, home: Club, tier: number, importance: number, rng: Rng): Referee {
-  const refs = ensureReferees(w).filter((r) => r.country === home.country);
+export function assignReferee(w: World, home: Club, tier: number, importance: number, rng: Rng, away?: Club): Referee {
+  // Avrupa / milli maçlarda iki ülkeden de olmayan tarafsız hakem
+  const refs = away
+    ? ensureReferees(w).filter((r) => r.country !== home.country && r.country !== away.country && r.rating >= 70)
+    : ensureReferees(w).filter((r) => r.country === home.country);
+  if (away && refs.length) return rng.pick(refs.sort((a, b) => b.rating - a.rating).slice(0, Math.max(6, Math.round(refs.length * 0.25))));
   const pool = refs.length ? refs : ensureReferees(w);
   const sorted = pool.slice().sort((a, b) => b.rating - a.rating);
   const topN = Math.max(3, Math.round(sorted.length * 0.3));

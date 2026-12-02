@@ -7,17 +7,18 @@ import { createMoment, step, userShoot, userPass, requestReturn, setMoveTarget, 
 import { Renderer } from '../../match/render';
 import { stadiumFor } from '../../data/stadiums';
 import { VAR_KIND_TR } from '../../engine/var';
-import { userFixture, playWeek, isSeasonOver } from '../../engine/season';
+import { playWeek, isSeasonOver } from '../../engine/season';
+import { pendingMatch, createLiveMatch, completePending } from '../../engine/pending';
 import { hubScreen } from './hub';
 import { seasonEndScreen } from './seasonEnd';
 
-type Mode = 'flow' | 'moment' | 'var' | 'hold' | 'ended';
+type Mode = 'flow' | 'moment' | 'var' | 'hold' | 'shootout' | 'ended';
 const SPEEDS = [0.32, 0.14, 0.05];
 
 export function matchScreen(): HTMLElement {
   const w = app.world!;
-  const uf = userFixture(w)!;
-  const lm = new LiveMatch(w, uf.fx.h, uf.fx.a, 'league');
+  const pm = pendingMatch(w)!;
+  const lm: LiveMatch = createLiveMatch(w, pm);
   const home = lm.home, away = lm.away;
   const canvas = h('canvas') as HTMLCanvasElement;
   const ticker = h('div', { class: 'ticker' }, 'Hakem ilk düdüğü çalmak üzere…');
@@ -30,7 +31,8 @@ export function matchScreen(): HTMLElement {
   const scoreboard = h('div', { class: 'scoreboard' },
     h('span', { class: 'sb-team' }, crest(home), h('span', { class: 'hide-sm' }, home.name)), score, minute, h('span', { class: 'sb-team' }, h('span', { class: 'hide-sm' }, away.name), crest(away)),
     h('div', { class: 'sb-meta' }, `🏟️ ${home.stadium} · ${lm.atm.attendance.toLocaleString('tr-TR')} / ${home.cap.toLocaleString('tr-TR')} seyirci (%${Math.round(lm.atm.fill * 100)}) `, lm.imp.tags.map((t) => badge(t, t === 'DERBİ' ? 'red' : 'gold'))),
-    h('div', { class: 'sb-meta' }, `${lm.cond.label} · 🟨 Hakem: ${lm.ref.name}`));
+    h('div', { class: 'sb-meta' }, `${lm.cond.label} · 🟨 Hakem: ${lm.ref.name}`),
+    pm.kind !== 'league' ? h('div', { class: 'sb-meta' }, badge(pm.title, 'gold'), lm.opts.knockout ? ' · eşitlikte uzatma + penaltılar' : '') : null);
   const xgLine = h('div', { class: 'small muted' }, 'xG 0.00 - 0.00');
   const touch = h('div', { class: 'card' });
   const feed = h('ul', { class: 'feed' });
@@ -47,6 +49,8 @@ export function matchScreen(): HTMLElement {
     // yalnızca geliştirme: ?wx=hava,zemin,saat (ör. ?wx=kar,karli,gece) görsel test için
     const q = new URLSearchParams(location.search).get('wx');
     if (q) { const [weather, pitch, kickoff] = q.split(','); Object.assign(lm.cond, { weather, pitch: pitch || lm.cond.pitch, kickoff: kickoff || lm.cond.kickoff }); }
+    // ?so=1 → golsüz maç (uzatma + penaltı akışını test etmek için)
+    if (new URLSearchParams(location.search).get('so')) { lm.lambdas = [0, 0]; lm.momentMinutes = []; }
   }
   r.setConditions(lm.cond);
   r.armband = lm.captain;
@@ -73,6 +77,10 @@ export function matchScreen(): HTMLElement {
   let varKey = '';
   let raf = 0;
   let last = performance.now();
+  // penaltı atışları
+  let soAi = false;
+  let soAiT = 0;
+  let soShot = false;
   if (lm.atm.flareIntensity > 0.55) r.flares('home', 10);
 
   // ---------------------------------------------------------------- UI yardımcıları
@@ -165,7 +173,9 @@ export function matchScreen(): HTMLElement {
         return ev.user;
       case 'chance': audio.groan(); r.excite = Math.min(1, r.excite + 0.3); return false;
       case 'invader': r.startInvader(); mode = 'hold'; holdT = 6; return true;
-      case 'half': audio.referee(2, true); bigFlash('DEVRE ARASI'); mode = 'hold'; holdT = 2.5; homeAtt = !homeAtt; return true;
+      case 'et': audio.referee(2, true); bigFlash('UZATMALAR!'); mode = 'hold'; holdT = 2.5; homeAtt = !homeAtt; return true;
+      case 'shootout': audio.referee(3, true); bigFlash('PENALTILAR!'); mode = 'shootout'; setTimeout(startKick, 1600); shootoutControls(); renderTracker(); return true;
+      case 'half': audio.referee(2, true); bigFlash(lm.half >= 4 ? 'UZATMA DEVRESİ' : 'DEVRE ARASI'); mode = 'hold'; holdT = 2.5; homeAtt = !homeAtt; return true;
       case 'full': audio.referee(3, true); endMatch(); return true;
       case 'moment': startMoment(ev.kind); return true;
       case 'var': if (ev.decision.overturned) audio.whistles(); varEv = ev; varT = 0; mode = 'var'; controls.replaceChildren(h('button', { class: 'btn small', onclick: () => { varT = 99; } }, 'İncelemeyi geç'), h('div', { class: 'hint' }, 'VAR inceleme yapıyor…')); return true;
@@ -181,9 +191,75 @@ export function matchScreen(): HTMLElement {
     return false;
   };
 
+  // ---------------------------------------------------------------- penaltı atışları
+  function renderTracker() {
+    const so = lm.shootout;
+    if (!so) return;
+    const row = (side: 'home' | 'away') => {
+      const ks = so.kicks.filter((k) => k.side === side);
+      const dots = ks.map((k) => h('span', { class: `so-dot ${k.scored ? 'in' : 'out'}`, title: k.name }, k.scored ? '✓' : '✗'));
+      for (let i = ks.length; i < 5; i++) dots.push(h('span', { class: 'so-dot' }, ''));
+      const c = side === 'home' ? home : away;
+      return h('div', { class: 'so-row' }, h('b', null, c.short), ...dots, h('b', { class: 'so-score' }, String(so.score[side === 'home' ? 0 : 1])));
+    };
+    const k = lm.nextKicker();
+    overlay.replaceChildren(h('div', { class: 'so-ui' }, h('div', { class: 'so-head' }, '⚽ PENALTI ATIŞLARI'), row('home'), row('away'),
+      k ? h('div', { class: 'so-next' }, k.isUser ? '👉 Sıra sende! Köşeyi seç, sürükle ve bırak.' : `Sıradaki: ${k.taker?.ln ?? '?'} (${(k.side === 'home' ? home : away).short})`) : null));
+  }
+  function shootoutControls() {
+    controls.replaceChildren(h('button', { class: 'btn small', onclick: () => { st = null; lm.simulateShootout(skillsOf(lm.user).shooting / 120 + 0.05); r.col.userTeam = lm.userSide; renderTracker(); endMatch(); } }, '⏩ Atışları simüle et'),
+      h('div', { class: 'hint' }, 'Takım arkadaşların ve rakipler sırayla atıyor. Sıra sana gelince kontrol sende.'));
+  }
+  function startKick() {
+    if (mode !== 'shootout') return;
+    const k = lm.nextKicker();
+    renderTracker();
+    if (!k || !k.taker) { r.col.userTeam = lm.userSide; endMatch(); return; }
+    r.col.userTeam = k.side;
+    const t = k.taker;
+    r.takerLabel = k.isUser ? null : t.ln;
+    st = createMoment('penalty', 'ST', { ...skillsOf(t), fit: 100, flow: k.isUser ? lm.flow : 0 }, (Math.abs(t.id) % 30) + 1, t.ln, [], [], lm.shootoutKeeper(k.side), (w.rng ^ (lm.shootout!.kicks.length * 977) ^ Math.floor(performance.now())) | 0, lm.momentCond);
+    stKind = 'penalty';
+    doneT = 0;
+    soAi = !k.isUser;
+    soShot = false;
+    soAiT = 1.1;
+    if (k.isUser) { chip = false; momentControls(); bigFlash('SIRA SENDE!'); } else shootoutControls();
+  }
+  const aiShoot = () => {
+    if (!st) return;
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const tx = 34 + side * (1.2 + Math.random() * 2.3) * (Math.random() < 0.15 ? 0.1 : 1);
+    const ty = -0.2;
+    userShoot(st, { dirX: tx - st.ball.x, dirY: ty - st.ball.y, power: 0.62 + Math.random() * 0.3, curve: (Math.random() - 0.5) * 0.4, chip: Math.random() < 0.04 });
+    soShot = true;
+  };
+  const kickDone = () => {
+    const res = st!.done!;
+    const scored = res.outcome === 'goal';
+    const k = lm.recordKick(scored);
+    st = null;
+    r.takerLabel = null;
+    if (k) {
+      if (scored) { if (k.side === lm.userSide) audio.roar(); else audio.groan(); } else if (k.side === lm.userSide) audio.groan(); else audio.roar();
+      bigFlash(scored ? 'GOL!' : k.user ? 'KAÇTI…' : 'KURTARDI / KAÇTI!');
+    }
+    renderTracker();
+    if (lm.shootout?.done) {
+      r.col.userTeam = lm.userSide;
+      const won = (lm.shootout.score[0] > lm.shootout.score[1]) === (lm.userSide === 'home');
+      if (won) r.confetti(lm.userSide);
+      setTimeout(endMatch, 1400);
+      mode = 'hold'; holdT = 99;
+      return;
+    }
+    setTimeout(startKick, 900);
+  };
+
   function skipToEnd() {
     let guard = 0;
     while (!lm.finished && guard++ < 500) {
+      if (lm.shootout) { if (!lm.shootout.done) lm.simulateShootout(skillsOf(lm.user).shooting / 120 + 0.05); r.col.userTeam = lm.userSide; break; }
       lm.tick();
       while (lm.queue.length) {
         const ev = lm.queue.shift()!;
@@ -207,6 +283,7 @@ export function matchScreen(): HTMLElement {
     controls.replaceChildren(h('button', { class: 'btn primary', onclick: finishAndLeave }, 'Devam →'));
     setTimeout(() => modal(`${rep.home} ${rep.hg} - ${rep.ag} ${rep.away}`, h('div', null,
       h('p', null, rep.minutes ? `Puanın: ${rep.userRating} · ${rep.userGoals} gol · ${rep.userAssists} asist · ${rep.minutes} dakika` : 'Bu maçta süre almadın.'),
+      rep.pens ? h('p', null, badge(`Penaltılar ${rep.pens[0]}-${rep.pens[1]}`, 'gold'), ' ', lm.shootout?.kicks.map((k) => `${k.name} ${k.scored ? '✓' : '✗'}`).join(' · ') ?? '') : rep.et ? h('p', null, badge('Uzatmalarda bitti', 'gold')) : null,
       h('p', { class: 'small muted' }, `Goller: ${rep.scorers.map((s) => `${s.name} ${s.minute}'`).join(', ') || '—'}`),
       h('p', { class: 'small' }, `xG ${rep.xg?.[0] ?? 0} - ${rep.xg?.[1] ?? 0} · Şut ${rep.shots?.[0] ?? 0}-${rep.shots?.[1] ?? 0}${rep.minutes ? ` · Senin xG'n ${rep.userXg ?? 0}` : ''}${rep.sigGoals ? ` · ✨ ${rep.sigGoals} imza golü` : ''}${rep.userCard ? (rep.userCard === 'Y' ? ' · 🟨' : ' · 🟥') : ''}`),
       h('p', { class: 'small muted' }, `${rep.conditions ?? ''} · Hakem: ${rep.referee ?? ''}`),
@@ -218,10 +295,11 @@ export function matchScreen(): HTMLElement {
   function finishAndLeave() {
     if (left) return;
     left = true;
-    playWeek(w, { userMatchPlayed: true });
+    if (pm.kind === 'league') playWeek(w, { userMatchPlayed: true });
+    else completePending(w, pm, lm);
     autosave();
     document.querySelectorAll('.modal-wrap').forEach((m) => m.remove());
-    show(isSeasonOver(w) ? seasonEndScreen : hubScreen);
+    show(isSeasonOver(w) && !pendingMatch(w) && pm.kind === 'league' ? seasonEndScreen : hubScreen);
   }
 
   // ---------------------------------------------------------------- VAR çizimi
@@ -276,7 +354,7 @@ export function matchScreen(): HTMLElement {
     aim = { active: L > 6, x: st.ball.x + (wb.x - wa.x), y: st.ball.y + (wb.y - wa.y), power, curve, chip };
   };
   canvas.addEventListener('pointerdown', (e) => {
-    if (mode !== 'moment' || !st || st.done) return;
+    if (!controlling() || !st || st.done) return;
     canvas.setPointerCapture(e.pointerId);
     const { cx, cy } = local(e);
     const wp = r.toWorld(cx, cy);
@@ -308,6 +386,7 @@ export function matchScreen(): HTMLElement {
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', () => { drag = null; aim = null; });
 
+  function controlling() { return mode === 'moment' || (mode === 'shootout' && !soAi && !!st); }
   // klavye
   let mouse = { x: 34, y: 5 };
   const keys = new Set<string>();
@@ -316,7 +395,7 @@ export function matchScreen(): HTMLElement {
   const onKey = (e: KeyboardEvent, down: boolean) => {
     const k = e.key.toLowerCase();
     if (down) keys.add(k); else keys.delete(k);
-    if (mode !== 'moment' || !st) return;
+    if (!controlling() || !st) return;
     if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
     if (down && k === 'c') { chip = !chip; momentControls(); }
     if (down && k === 'q') kCurve = Math.max(-1, kCurve - 0.35);
@@ -377,6 +456,18 @@ export function matchScreen(): HTMLElement {
           pump();
         }
       }
+    } else if (mode === 'shootout') {
+      if (st) {
+        const s = st;
+        if (soAi && !soShot) { soAiT -= dt; if (soAiT <= 0) aiShoot(); }
+        if (!soAi) {
+          s.keyVel.x = 0; s.keyVel.y = 0;
+          if (charge >= 0) { charge += dt * 0.9; aim = { active: true, x: mouse.x, y: mouse.y, power: Math.min(1, charge), curve: kCurve, chip }; }
+        }
+        for (let i = 0; i < 3; i++) step(s, dt / 3);
+        r.drawMoment(s, soAi ? null : aim);
+        if (s.done) { doneT += dt; if (doneT > 1.3) kickDone(); }
+      } else r.drawOverview(phase * 0.2, homeAtt);
     } else if (mode === 'var' && varEv) {
       drawVarOverlay(dt);
     } else if (mode === 'ended') {

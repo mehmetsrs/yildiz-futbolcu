@@ -1,5 +1,8 @@
 import { makeReferees } from '../engine/referee';
 import { assignSignatures } from '../engine/identity';
+import { setupCups } from '../engine/cups';
+import { setupNational } from '../engine/national';
+import { Rng } from '../core/rng';
 import type { World } from '../core/types';
 import { seasonLabel } from '../core/types';
 import { SAVE_VERSION } from '../engine/worldGen';
@@ -117,6 +120,10 @@ export function migrate(w: World): World {
   assignSignatures(w);
   if (w.user.sigGoals == null) w.user.sigGoals = 0;
   if (w.user.captain == null) w.user.captain = false;
+  // v3: kupalar, milli takım, ödüller
+  if (!w.cups) { const r = new Rng(w.rng ^ 0x3c3); setupCups(w, r, null); w.rng = r.s; }
+  if (!w.national) { const r = new Rng(w.rng ^ 0x4d4); setupNational(w, r); w.rng = r.s; }
+  if (!w.awards) w.awards = [];
   w.version = SAVE_VERSION;
   return w;
 }

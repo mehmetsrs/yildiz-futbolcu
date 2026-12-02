@@ -11,6 +11,10 @@ import { userPlayer } from './worldGen';
 import { weeklyDrama, seasonEndBoard, headline, up as upper } from './drama';
 import { assignSignatures, updateCaptaincy } from './identity';
 import { matchConditions } from './conditions';
+import { cupWeek, finishCups, setupCups } from './cups';
+import { nationalWeek, setupNational, callUp, windowWeeks, finishTournament } from './national';
+import { seasonAwards } from './awards';
+import type { Award } from '../core/types';
 
 export function userFixture(w: World): { fx: Fixture; league: League } | null {
   const p = userPlayer(w);
@@ -26,6 +30,9 @@ export const isSeasonOver = (w: World) => w.week > w.maxWeek;
 export function playWeek(w: World, opts: { userMatchPlayed?: boolean } = {}): void {
   const rng = new Rng(w.rng);
   const uf = userFixture(w);
+  // önce milli maçlar ve kupa maçları (kullanıcının canlı oynadıkları zaten işlenmiş olur)
+  nationalWeek(w, rng);
+  cupWeek(w, rng);
   for (const l of w.leagues) {
     const ls = w.ls[l.id];
     for (const f of ls.fixtures) {
@@ -65,6 +72,9 @@ export function playWeek(w: World, opts: { userMatchPlayed?: boolean } = {}): vo
   w.user.trainedThisWeek = false;
   w.week++;
   w.rng = rng.s;
+  // milli takım kadrosu: ara hafta başında veya yaz turnuvası öncesi açıklanır
+  const t = w.national?.tournament;
+  if (w.national && (windowWeeks(w.maxWeek).includes(w.week) || (isSeasonOver(w) && t && t.stage !== 'done' && t.year === w.season + 1))) callUp(w);
 }
 
 export interface SeasonSummary {
@@ -77,6 +87,10 @@ export interface SeasonSummary {
   retired: string[];
   transfers: string[];
   youth: number;
+  cups: { name: string; icon: string; champion: string }[];
+  awards: Award[];
+  ballon: { name: string; club: string; score: number; pid: number }[];
+  national?: string;
 }
 
 function playoffWinner(w: World, clubs: string[], rng: Rng): string {
@@ -104,9 +118,18 @@ export function endSeason(w: World): SeasonSummary {
   const rng = new Rng(w.rng);
   const label = seasonLabel(w.season);
   const up = userPlayer(w);
+  // 0) yaz turnuvası, kupalar (kalan maçlar simüle edilir), bireysel ödüller
+  finishTournament(w, rng);
+  const domesticWinners = finishCups(w, rng);
+  const cupList = (w.cups ?? []).filter((c) => c.champion).map((c) => ({ name: c.name, icon: c.icon, champion: w.clubs[c.champion!]?.name ?? '?' }));
+  const userCupTrophies = up.trophies.filter((t) => (w.cups ?? []).some((c) => t.startsWith(`${c.name} Şampiyonu ${label}`)));
+  const t = w.national?.tournament;
+  const nationalLine = t && t.year === w.season + 1 ? `${t.name}: ${t.result ?? '—'}` : undefined;
+  const aw = seasonAwards(w, rng);
   const sum: SeasonSummary = {
     season: label, champions: [], promoted: [], relegated: [], topScorers: [], retired: [], transfers: [], youth: 0,
-    user: { apps: up.s.apps, goals: up.s.goals, assists: up.s.assists, avg: up.s.apps ? up.s.rSum / up.s.apps : 0, ovrBefore: ovr(up), ovrAfter: 0, age: up.age, club: up.club ? w.clubs[up.club].name : 'Serbest', league: up.club ? w.leagues.find((l) => l.id === w.clubs[up.club!].league)!.name : '-', trophies: [] },
+    cups: cupList, awards: aw.list, ballon: aw.ballon, national: nationalLine,
+    user: { apps: up.s.apps, goals: up.s.goals, assists: up.s.assists, avg: up.s.apps ? up.s.rSum / up.s.apps : 0, ovrBefore: ovr(up), ovrAfter: 0, age: up.age, club: up.club ? w.clubs[up.club].name : 'Serbest', league: up.club ? w.leagues.find((l) => l.id === w.clubs[up.club!].league)!.name : '-', trophies: [...userCupTrophies] },
   };
   // 1) Şampiyonlar, gol kralları, terfi/düşme kararları
   const moves: { club: string; to: string; from: string; how: string; down: boolean }[] = [];
@@ -230,6 +253,10 @@ export function endSeason(w: World): SeasonSummary {
   }
   w.maxWeek = Math.max(...Object.values(w.ls).map((s) => s.rounds));
   w.week = 1;
+  // 9b) Yeni sezonun kupaları ve milli takım takvimi
+  if (w.national?.tournament && (w.national.tournament.stage === 'done' || w.national.tournament.year <= w.season)) w.national.tournament = null;
+  setupCups(w, rng, finalTables, domesticWinners);
+  setupNational(w, rng);
   // 10) Kullanıcı: sponsorluk süreleri, teklifler
   w.user.sponsors = w.user.sponsors.filter((s) => s.until >= w.season);
   w.user.offers = [];
