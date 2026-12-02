@@ -4,6 +4,8 @@ import { userFixture, isSeasonOver } from './season';
 import { userCupTie, completeTie, simTie } from './cups';
 import { userIntlFixture, nextTournamentFixture, completeIntl, advanceTournament, simIntl, nationClub, nationLineup, nationName, nationFlag, NATIONS } from './national';
 import { LiveMatch, type MatchOpts } from '../match/liveMatch';
+import { preMatchFlow } from './locker';
+import { clamp } from '../core/util';
 
 /**
  * HAFTANIN SIRADAKİ MAÇI
@@ -42,8 +44,21 @@ export function pendingTeams(w: World, pm: PendingMatch): [string, string] {
   return pm.fx.home ? [me, op] : [op, me];
 }
 
-/** Canlı maç nesnesini kurar. */
+/** Maçın benzersiz anahtarı (röportajlar için). */
+export function matchKey(w: World, pm: PendingMatch): string {
+  const tail = pm.kind === 'intl' ? `${pm.fx.stage ?? pm.fx.comp}-${pm.fx.opp}` : pm.kind === 'cup' ? `${pm.cup.id}-${pm.round.name}` : 'lig';
+  return `${w.season}-${w.week}-${tail}`;
+}
+
+/** Canlı maç nesnesini kurar (basın toplantısı etkisiyle). */
 export function createLiveMatch(w: World, pm: PendingMatch): LiveMatch {
+  const lm = buildLive(w, pm);
+  lm.key = matchKey(w, pm);
+  lm.flow = clamp(lm.flow + preMatchFlow(w, lm.key, lm.userSide === 'home'), -100, 100);
+  return lm;
+}
+
+function buildLive(w: World, pm: PendingMatch): LiveMatch {
   if (pm.kind === 'league') return new LiveMatch(w, pm.homeId, pm.awayId, 'league');
   if (pm.kind === 'cup') {
     const opts: MatchOpts = {

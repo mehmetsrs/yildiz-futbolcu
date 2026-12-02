@@ -9,6 +9,8 @@ import { stadiumFor } from '../../data/stadiums';
 import { VAR_KIND_TR } from '../../engine/var';
 import { playWeek, isSeasonOver } from '../../engine/season';
 import { pendingMatch, createLiveMatch, completePending } from '../../engine/pending';
+import { postMatchInterview, givePostInterview, TONE_TR } from '../../engine/locker';
+import type { MatchReport } from '../../core/types';
 import { hubScreen } from './hub';
 import { seasonEndScreen } from './seasonEnd';
 
@@ -288,8 +290,17 @@ export function matchScreen(): HTMLElement {
       h('p', { class: 'small' }, `xG ${rep.xg?.[0] ?? 0} - ${rep.xg?.[1] ?? 0} · Şut ${rep.shots?.[0] ?? 0}-${rep.shots?.[1] ?? 0}${rep.minutes ? ` · Senin xG'n ${rep.userXg ?? 0}` : ''}${rep.sigGoals ? ` · ✨ ${rep.sigGoals} imza golü` : ''}${rep.userCard ? (rep.userCard === 'Y' ? ' · 🟨' : ' · 🟥') : ''}`),
       h('p', { class: 'small muted' }, `${rep.conditions ?? ''} · Hakem: ${rep.referee ?? ''}`),
       rep.varLog.length ? h('div', null, h('b', null, 'VAR kararları'), h('ul', { class: 'news' }, rep.varLog.map((v) => h('li', null, `${v.minute}' ${v.onField} → ${v.final}${v.ofr ? ' (monitör)' : ''}`)))) : null,
-      h('b', null, '📺 Yorumcular'), rep.pundits.slice(0, 3).map((p) => h('p', { class: 'small' }, h('b', null, p.name), `: “${p.text}”`))),
+      h('b', null, '📺 Yorumcular'), rep.pundits.slice(0, 3).map((p) => h('p', { class: 'small' }, h('b', null, p.name), `: “${p.text}”`)),
+      postInterview(rep)),
     [{ label: 'Devam', kind: 'primary', onClick: finishAndLeave }]), 900);
+  }
+  function postInterview(rep: MatchReport): HTMLElement | null {
+    if (pm.kind === 'intl' || !w.locker || w.locker.postDone === lm.key) return null;
+    const iv = postMatchInterview(w, rep);
+    const box = h('div', { class: 'press-box' });
+    box.append(h('b', null, '🎤 Karma bölge — muhabir soruyor:'), h('p', { class: 'small' }, `“${iv.question}”`),
+      h('div', { class: 'press-answers' }, iv.answers.map((a) => h('button', { class: 'btn small', onclick: () => { const t = givePostInterview(w, rep, lm.key, a.tone); box.replaceChildren(h('p', { class: 'small' }, `${TONE_TR[a.tone].icon} “${a.text}”`), h('p', { class: 'small muted' }, t)); } }, `${TONE_TR[a.tone].icon} ${a.text}`))));
+    return box;
   }
   let left = false;
   function finishAndLeave() {

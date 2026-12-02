@@ -6,6 +6,7 @@ import { matchConditions, type Conditions } from '../engine/conditions';
 import { assignReferee, cardRatePerMin, dissent, refereeAftermath, refStyle, serveSuspensions } from '../engine/referee';
 import { SIGS, setPieceOrder } from '../engine/identity';
 import { reviewIncident, randomIncident, logItem, offsideScene, boxScene, type VarDecision, type VarIncident } from '../engine/var';
+import { applyRunToMatch, afterUserMatch, chemistry } from '../engine/locker';
 import { buildAtmosphere, matchImportance, type Atmosphere, type Importance, type CompKind } from '../engine/atmosphere';
 import { applyResult } from '../engine/fixtures';
 import { punditComments, userHeadline } from '../engine/drama';
@@ -69,6 +70,8 @@ export class LiveMatch {
   added = [0, 0, 0, 0];
   readonly opts: MatchOpts;
   shootout: Shootout | null = null;
+  /** Maç anahtarı (röportaj eşleşmesi). */
+  key = '';
   half = 1;
   hg = 0;
   ag = 0;
@@ -131,6 +134,7 @@ export class LiveMatch {
     this.imp = matchImportance(w, this.home, this.away, opts.kind ?? (comp === 'league' ? 'league' : 'final'));
     if (opts.neutral && !this.imp.tags.includes('FİNAL')) { this.imp.tags.push('FİNAL'); this.imp.score = Math.min(1, this.imp.score + 0.4); }
     this.atm = buildAtmosphere(this.home, this.imp, this.rng);
+    const runLines = opts.national ? [] : applyRunToMatch(w, this.home, this.imp, this.atm);
     this.tier = w.leagues.find((l) => l.id === this.home.league)?.tier ?? 1;
     this.cond = matchConditions(this.home, w.week, w.maxWeek, this.rng, this.imp.score);
     this.ref = assignReferee(w, this.home, this.tier, this.imp.score, this.rng, opts.kind === 'euro' || opts.kind === 'national' ? this.away : undefined);
@@ -158,6 +162,7 @@ export class LiveMatch {
     this.added = [this.rng.int(1, 3), this.rng.int(3, 6), this.rng.int(0, 1), this.rng.int(1, 2)];
     if (opts.label) this.say(0, opts.label);
     this.say(0, `${this.home.stadium} — ${this.atm.attendance.toLocaleString('tr-TR')} seyirci. ${this.imp.tags.join(' · ') || 'Lig maçı'}`);
+    for (const t of runLines) this.say(0, t);
     if (this.atm.choreo.length) this.say(0, `Tribünlerde muhteşem ${this.atm.choreo.map((c) => c.kind).join(' ve ')} koreografisi!`);
     this.say(0, `Hava: ${this.cond.label}`);
     this.say(0, `Hakem: ${this.ref.name} (${refStyle(this.ref)})`);
@@ -656,6 +661,7 @@ export class LiveMatch {
     this.ref.red += this.cards.filter((c) => c.kind !== 'Y').length;
     refereeAftermath(w, this.ref, report, this.imp.score, this.rng);
     u.lastReport = report;
+    afterUserMatch(w, report, this.key, this.goals, this.myLineup.xi.map((x) => x.id).filter((id) => id !== this.user.id));
     u.reports.unshift(report);
     if (u.reports.length > 40) u.reports.length = 40;
     w.rng = (w.rng + this.rng.s) | 0;
@@ -747,7 +753,7 @@ export class LiveMatch {
     const opp = this.oppLineup;
     const num = (p: Player, i: number) => (p.id % 30) + 1 + (i > 30 ? 0 : 0);
     const mates = my.xi.filter((p) => p.id !== this.user.id && p.pos !== 'GK').sort((a, b) => (b.pos === 'ST' || b.pos === 'W' || b.pos === 'AM' ? 1 : 0) - (a.pos === 'ST' || a.pos === 'W' || a.pos === 'AM' ? 1 : 0))
-      .slice(0, 4).map((p, i) => ({ id: p.id, num: num(p, i), name: p.ln, ovr: ovr(p), pos: p.pos }));
+      .slice(0, 4).map((p, i) => ({ id: p.id, num: num(p, i), name: p.ln, ovr: ovr(p) + chemistry(this.w, p.id), pos: p.pos }));
     const defenders = opp.xi.filter((p) => p.pos !== 'GK');
     defenders.sort((a, b) => ['CB', 'FB', 'DM'].indexOf(a.pos) === -1 ? 1 : ['CB', 'FB', 'DM'].indexOf(b.pos) === -1 ? -1 : 0);
     const defs = defenders.slice(0, 6).map((p, i) => ({ num: num(p, i), name: p.ln, ovr: ovr(p) - this.red[this.userSide === 'home' ? 'away' : 'home'] * 3 }));

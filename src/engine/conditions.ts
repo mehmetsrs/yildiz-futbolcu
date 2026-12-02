@@ -78,9 +78,13 @@ export function matchConditions(home: Club, week: number, maxWeek: number, rng: 
     cold: [24, 6, -9], rainy: [25, 13, 7], warm: [33, 20, 13], temperate: [29, 13, 4],
     continental: [23, 9, 0], mediterranean: [30, 17, 10], atlantic: [20, 10, 5],
   };
-  const [ts, tm, tw] = base[cl];
-  const temp = Math.round((winter ? tw : shoulder ? tm : month >= 6 && month <= 9 ? ts : (tm + ts) / 2) + rng.normal(0, 3.5));
-  const rainP = ({ cold: 0.18, rainy: 0.42, warm: 0.12, temperate: 0.22, continental: 0.27, mediterranean: 0.16, atlantic: 0.4 } as const)[cl] * (winter || shoulder ? 1.3 : 0.7);
+  const [ts, , tw] = base[cl];
+  // yumuşak yıllık eğri: Temmuz sonu zirve, Ocak sonu dip; akşam/gece maçları daha serin
+  const mc = 8 + clamp((week - 1) / Math.max(1, maxWeek - 1), 0, 1) * 9.6;
+  const seasonal = Math.cos(((mc - 7.6) / 12) * Math.PI * 2);
+  const kickoff: KickOff = importance > 0.45 || home.rep > 70 ? (rng.chance(0.75) ? 'gece' : 'aksam') : rng.pick(['gunduz', 'gunduz', 'aksam', 'gece']);
+  const temp = Math.round((ts + tw) / 2 + ((ts - tw) / 2) * seasonal - (kickoff === 'gece' ? 3 : kickoff === 'aksam' ? 1.5 : 0) + rng.normal(0, 2.5));
+  const rainP = ({ cold: 0.18, rainy: 0.42, warm: 0.12, temperate: 0.22, continental: 0.27, mediterranean: 0.16, atlantic: 0.4 } as const)[cl] * (winter || shoulder ? 1.3 : 0.7) * (temp >= 27 ? 0.4 : 1);
   let weather: Weather = 'acik';
   const r = rng.next();
   if (temp <= 1 && r < rainP * 1.4) weather = 'kar';
@@ -98,7 +102,6 @@ export function matchConditions(home: Club, week: number, maxWeek: number, rng: 
   const windKmh = Math.max(0, Math.round(rng.normal(cl === 'atlantic' || cl === 'rainy' ? 17 : 11, 7) + (weather === 'saganak' ? 14 : 0)));
   const ang = rng.range(0, Math.PI * 2);
   const windAcc = windKmh / 3.6 * 0.16; // havadaki top için yaklaşık yanal ivme
-  const kickoff: KickOff = importance > 0.45 || home.rep > 70 ? (rng.chance(0.75) ? 'gece' : 'aksam') : rng.pick(['gunduz', 'gunduz', 'aksam', 'gece']);
   const fx: Record<Pitch, [number, number, number, number, number, number, number]> = {
     //            friction footing passErr gkSlip goalMul fatigue injury
     iyi: [1, 1, 0, 0, 1, 1, 1],

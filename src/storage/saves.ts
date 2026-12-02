@@ -1,6 +1,7 @@
 import { makeReferees } from '../engine/referee';
 import { assignSignatures } from '../engine/identity';
 import { setupCups } from '../engine/cups';
+import { ensureLocker } from '../engine/locker';
 import { setupNational } from '../engine/national';
 import { Rng } from '../core/rng';
 import type { World } from '../core/types';
@@ -124,6 +125,8 @@ export function migrate(w: World): World {
   if (!w.cups) { const r = new Rng(w.rng ^ 0x3c3); setupCups(w, r, null); w.rng = r.s; }
   if (!w.national) { const r = new Rng(w.rng ^ 0x4d4); setupNational(w, r); w.rng = r.s; }
   if (!w.awards) w.awards = [];
+  // v4: soyunma odası ve medya
+  ensureLocker(w);
   w.version = SAVE_VERSION;
   return w;
 }

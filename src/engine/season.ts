@@ -14,6 +14,7 @@ import { matchConditions } from './conditions';
 import { cupWeek, finishCups, setupCups } from './cups';
 import { nationalWeek, setupNational, callUp, windowWeeks, finishTournament } from './national';
 import { seasonAwards } from './awards';
+import { lockerWeek, seasonResetLocker } from './locker';
 import type { Award } from '../core/types';
 
 export function userFixture(w: World): { fx: Fixture; league: League } | null {
@@ -45,6 +46,7 @@ export function playWeek(w: World, opts: { userMatchPlayed?: boolean } = {}): vo
   weeklyDrama(w, rng, w.week);
   const capNews = updateCaptaincy(w);
   if (capNews) addNews(w, capNews);
+  lockerWeek(w, rng);
   // haftalık güncellemeler
   for (const id in w.players) {
     const p = w.players[id];
@@ -269,5 +271,6 @@ export function endSeason(w: World): SeasonSummary {
   if (w.user.offers.length) addNews(w, `Yaz transfer dönemi açıldı: ${w.user.offers.length} teklif masanda.`);
   w.rng = rng.s;
   assignSignatures(w);
+  seasonResetLocker(w);
   return sum;
 }

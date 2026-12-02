@@ -11,7 +11,8 @@ export interface Lineup { xi: Player[]; bench: Player[]; att: number; def: numbe
 /** En iyi 11'i seçer. Kullanıcının teknik direktörle ilişkisi seçimi etkiler. */
 export function selectLineup(world: World, club: Club): Lineup {
   const pool = club.squad.map((id) => world.players[id]).filter((p) => p && !p.inj && !(p.susp && p.susp > 0));
-  return lineupFromPool(pool, (p) => effective(p) + (p.user ? 4 + (world.user.managerRel - 50) * 0.15 : 0));
+  const promised = world.locker?.promises.some((pr) => pr.kind === 'sure' && pr.status === 'open') ? 7 : 0;
+  return lineupFromPool(pool, (p) => effective(p) + (p.user ? 4 + (world.user.managerRel - 50) * 0.15 + promised : 0));
 }
 
 /** Verilen oyuncu havuzundan 4-2-3-1 ilk 11 + yedekler (milli takım için de kullanılır). */

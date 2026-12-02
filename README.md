@@ -7,7 +7,7 @@ mevcut oyunun kopyası değildir.)
 ```bash
 npm install        # yalnızca geliştirme araçları (çalışma zamanı bağımlılığı YOK)
 npm run dev        # geliştirme sunucusu
-npm test           # 44 birim/entegrasyon testi (motor, maç, VAR, kayıt, denge, Aşama 2, Aşama 3)
+npm test           # 57 birim/entegrasyon testi (motor, maç, VAR, kayıt, denge, Aşama 2–4)
 npm run build      # dist/ — statik, çevrimdışı PWA (Service Worker dahil)
 ```
 
@@ -109,6 +109,21 @@ yorumcularında (eski hakem yorumcu) özetlenir.
 - Ana sayfada kupa ve milli takım kartları, Lig sekmesinde kupa eşleşmeleri ve Avrupa lig aşaması tablosu, Oyuncu sekmesinde milli takım ve ödül vitrini.
 - Kayıt sürümü 3: eski kayıtlara kupalar ve milli takım otomatik eklenir.
 
+## 6d. Aşama 4 — tamamlandı (v4)
+- **Soyunma odası grupları** (`engine/locker.ts`): tecrübeliler, gençler, yerliler, yabancılar; her grubun lideri, morali ve sana desteği.
+  Destek takım uyumunu ve hocanın güvenini belirler; moral çökerse liderler hocaya cephe alır (hoca koltuğu sallanır).
+- **İlişki ağı**: her takım arkadaşıyla ilişki puanı; birlikte gol/asist bağı güçlendirir, yakın arkadaşlar maç anlarında pas uyumu bonusu verir.
+  Yakın arkadaş gidince moral düşer; yıllar sonra başka kulüpte buluşursanız eski uyum korunur.
+- **Hocayla özel görüşme** (4 haftada bir): daha fazla süre (takip edilen söz: 4 haftada 2 maç), mevki değişikliği (5 haftalık deneme),
+  transfer önerisi (eski dostlar / serbest oyuncular), ayrılık talebi (başkan reddedebilir ya da transfer listesine konursun).
+- **Kriz / fırsat olayları** (seçimli): transfer dedikodusu, erken dönüş baskısı (nüksetme riski), forma rakibinin basın çıkışı, ağabeyden mentorluk,
+  gençlerin gece daveti (basına sızma riski), maaş boykotu, hastane ziyareti, sürpriz teklif. Cevap verilmezse varsayılan seçenek uygulanır.
+- **Röportajlar**: maç önü basın toplantısı ve maç sonu karma bölge — alçakgönüllü / iddialı / takımı savunan / taraftara seslenen.
+  İddialı "gol atacağım" sözü akışa hızlı sokar; tutarsan manşet, tutamazsan alay konusu olursun.
+- **Sosyal medya**: takipçi sayısı, gündem etiketleri (#…Oynasın, #…Yönetimİstifa, #Kale…), taraftar/rakip/basın paylaşımları.
+- **Kale ve protesto**: iç sahada 5+ maç yenilmezlik "KALE" atmosferi (ek ev avantajı); kötü seride taraftar protestosu (yarı boş, gergin tribün, hocaya baskı).
+- Sıcaklık modeli düzeltildi: aylara göre yumuşak eğri, akşam/gece maçları daha serin, sıcak havada sağanak nadir.
+
 ## 7. Yol haritası (sonraki aşamalar)
 
 **Aşama 2 — Maç derinliği ve saha koşulları** ✅ (kalanlar: kaleci kariyeri, savunma anları, interaktif korner)
@@ -127,7 +142,7 @@ yorumcularında (eski hakem yorumcu) özetlenir.
 - Bireysel ödüller (Gol Kralı, Yılın Oyuncusu, Altın Top) ve ödül vitrini.
 - Tek maç eleme sürprizleri: alt lig takımlarının dev avcılığı, uzatmalar, **penaltı atışları** (oynanabilir).
 
-**Aşama 4 — Soyunma odası ve medya**
+**Aşama 4 — Soyunma odası ve medya** ✅
 - Kadro içi güç dengesi: veteranlar, genç grup, yerli/yabancı blokları, soyunma odası liderlerinin hocaya/oyuncuya desteği veya tepkisi.
 - Takım arkadaşı ilişki ağı (sevilen arkadaşın gönderilmesi, verilen sözler, yedek kalma süresi zincirleme moral).
 - Maç önü/sonu röportaj seçenekleri (alçakgönüllü / iddialı / takımı savunan / taraftara oynayan) ve etkileri; sosyal medya gündemi.

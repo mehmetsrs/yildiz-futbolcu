@@ -2,6 +2,7 @@ import { A, type CareerUser, type Club, type League, type Player, type Pos, type
 import { Rng } from '../core/rng';
 import { setupCups } from './cups';
 import { setupNational, callUp, windowWeeks } from './national';
+import { ensureLocker } from './locker';
 import { clamp, slug } from '../core/util';
 import { LEAGUE_SEEDS } from '../data/leagues';
 import { makePlayer, parseReal, SQUAD_TEMPLATE, nationalityFor, randomAge } from './playerGen';
@@ -11,7 +12,7 @@ import { newStaff } from './drama';
 import { makeReferees } from './referee';
 import { assignSignatures, SIG_FOR_ARCHETYPE } from './identity';
 
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 export const START_SEASON = 2026;
 
 export type Archetype = 'bitirici' | 'kanat' | 'oyunkurucu' | 'fizik' | 'savunmaci';
@@ -120,6 +121,7 @@ export function generateWorld(nc: NewCareer): World {
   setupNational(world, r2);
   const t = world.national?.tournament;
   if (windowWeeks(world.maxWeek).includes(1) || t) callUp(world);
+  ensureLocker(world);
   return world;
 }
 

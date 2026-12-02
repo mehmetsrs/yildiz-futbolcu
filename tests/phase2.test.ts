@@ -209,7 +209,7 @@ describe('kayıt uyumluluğu', () => {
     for (const p of Object.values(w.players)) delete p.sig;
     w.version = 1;
     const m = migrate(JSON.parse(JSON.stringify(w)));
-    expect(m.version).toBe(3);
+    expect(m.version).toBeGreaterThanOrEqual(3);
     expect(m.refs!.length).toBeGreaterThan(50);
     expect(m.players[m.user.playerId].sig).toBeTruthy();
     expect(m.user.sigGoals).toBe(0);

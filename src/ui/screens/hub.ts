@@ -6,7 +6,9 @@ import { userPlayer, userClub } from '../../engine/worldGen';
 import { ovr, clubTargetOvr } from '../../engine/ratings';
 import { standings } from '../../engine/fixtures';
 import { playWeek, isSeasonOver } from '../../engine/season';
-import { pendingMatch, pendingTeams, simPending } from '../../engine/pending';
+import { pendingMatch, pendingTeams, simPending, matchKey } from '../../engine/pending';
+import { ensureLocker, groupSupport, relList, relLabel, coachMeeting, meetingAvailable, coachTrust, MEETING_TR, transferCandidates, resolveEvent, preMatchInterview, givePreInterview, TONE_TR, GROUP_META, clubRun, type MeetingKind } from '../../engine/locker';
+import type { Pos } from '../../core/types';
 import { clubCupStatus, cupTable } from '../../engine/cups';
 import { nationName, nationFlag, NATIONS, windowWeeks } from '../../engine/national';
 import { TRAINING, LIFESTYLE, EVENTS, CAT_TR, lifestyleOf, attendEvent, type LifestyleCat, train, rest, pressActivity, teamBonding, buyLifestyle, sellLifestyle, acceptOffer, rejectOffer, acceptSponsor, rejectSponsor, terminateContract } from '../../engine/career';
@@ -19,7 +21,7 @@ import { matchScreen } from './match';
 import { seasonEndScreen } from './seasonEnd';
 import { menuScreen } from './menu';
 
-const TABS: [string, string][] = [['home', '🏠 Ana Sayfa'], ['player', '👤 Oyuncu'], ['league', '🏆 Lig'], ['club', '🏟️ Kulüp'], ['transfer', '✍️ Transfer'], ['life', '💎 Yaşam'], ['media', '📰 Medya'], ['save', '💾 Kayıt']];
+const TABS: [string, string][] = [['home', '🏠 Ana Sayfa'], ['player', '👤 Oyuncu'], ['league', '🏆 Lig'], ['club', '🏟️ Kulüp'], ['transfer', '✍️ Transfer'], ['locker', '🚪 Soyunma'], ['life', '💎 Yaşam'], ['media', '📰 Medya'], ['save', '💾 Kayıt']];
 
 export function hubScreen(): HTMLElement {
   const w = app.world!;
@@ -27,7 +29,7 @@ export function hubScreen(): HTMLElement {
   const club = userClub(w);
   const content = h('div', { class: 'content' });
   const render = () => {
-    content.replaceChildren(({ home, player, league, club: clubTab, transfer, life, media, save } as Record<string, (w: World) => HTMLElement>)[app.tab](w));
+    content.replaceChildren(({ home, player, league, club: clubTab, transfer, locker, life, media, save } as Record<string, (w: World) => HTMLElement>)[app.tab](w));
     tabs.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', (t as HTMLElement).dataset.k === app.tab));
   };
   const tabs = h('nav', { class: 'tabs' }, TABS.map(([k, label]) => h('button', { class: 'tab', 'data-k': k, onclick: () => { app.tab = k; render(); } }, label)));
@@ -74,6 +76,8 @@ function home(w: World): HTMLElement {
         h('span', null, hn), h('span', { class: 'muted' }, 'vs'), h('span', null, an)),
       h('div', { style: 'text-align:center' }, tags.map((t) => badge(t, t === 'DERBİ' ? 'red' : 'gold')), badge(`🏟️ ${venue}`)),
       pm.kind === 'cup' && pm.round.phase === 'ko' ? h('p', { class: 'small muted', style: 'text-align:center' }, 'Tek maç eleme: berabere biterse uzatma, sonra penaltılar.') : null,
+      pm.kind !== 'intl' ? runBadges(w, pm.homeId) : null,
+      pressButton(w, pm, an === (club?.name ?? '') ? hn : an),
       p.inj ? h('p', { class: 'muted' }, `Sakatsın: ${p.inj.name} — ${p.inj.weeks} hafta.`) : null,
       !intl && (p.susp ?? 0) > 0 ? h('p', null, badge(`🟥 Cezalısın: ${p.susp} maç`, 'red')) : !intl && (p.yc ?? 0) === 3 ? h('p', null, badge('🟨 3 sarı kartın var — bir sarı daha cezalı duruma düşürür', 'gold')) : null,
       h('div', { class: 'row', style: 'justify-content:center;margin-top:10px' },
@@ -110,7 +114,11 @@ function home(w: World): HTMLElement {
         { label: 'Vazgeç', onClick: () => {} }, { label: 'Feshet', kind: 'danger', onClick: () => { toast(terminateContract(w), 'info'); rerender(); } }]) }, 'Noter ihtarı çek & feshet') : null) : badge('Maaşlar düzenli', 'green')) : null;
   const news = h('div', { class: 'card' }, h('h3', null, 'Haberler'), h('ul', { class: 'news' }, w.user.news.slice(0, 10).map((n) => h('li', null, h('span', { class: 'muted small' }, `${seasonLabel(n.season)} H${n.week} · `), n.text))));
   const head = w.media[0];
-  return h('div', { class: 'grid2' }, matchCard, status, cupsCard(w), nationalCard(w), activity, clubCard, head ? paper(head) : null, news);
+  const L = ensureLocker(w);
+  const evCard = L.event ? h('div', { class: 'card event-card' }, h('h3', null, L.event.title), h('p', null, L.event.text),
+    h('div', { class: 'btnrow' }, L.event.choices.map((c) => h('button', { class: 'btn small', title: c.hint, onclick: () => { toast(resolveEvent(w, c.key), 'info'); autosave(); rerender(); } }, c.label))),
+    h('div', { class: 'small muted' }, L.event.choices.map((c) => `${c.label}: ${c.hint}`).join(' · '))) : null;
+  return h('div', { class: 'grid2' }, evCard, matchCard, status, cupsCard(w), nationalCard(w), activity, clubCard, head ? paper(head) : null, news);
 }
 
 function afterWeek(): void {
@@ -118,6 +126,28 @@ function afterWeek(): void {
   autosave();
   if (isSeasonOver(w) && !pendingMatch(w)) show(seasonEndScreen);
   else rerender();
+}
+
+function runBadges(w: World, homeId: string): HTMLElement | null {
+  const r = clubRun(w, homeId);
+  if (!r.fortress && !r.protest) return null;
+  return h('div', { style: 'text-align:center;margin-top:6px' }, r.fortress ? badge(`🏰 KALE · iç sahada ${r.homeStreak} maç yenilgisiz`, 'green') : null, r.protest ? badge('📢 Taraftar protestosu', 'red') : null);
+}
+
+function pressButton(w: World, pm: NonNullable<ReturnType<typeof pendingMatch>>, opp: string): HTMLElement | null {
+  const key = matchKey(w, pm);
+  const L = ensureLocker(w);
+  if (L.pre?.key === key) return h('p', { class: 'small', style: 'text-align:center' }, badge(`🎤 Basın toplantısı yapıldı: ${TONE_TR[L.pre.tone].label}`, 'gold'));
+  const derby = pm.kind !== 'intl' && matchImportance(w, w.clubs[pm.homeId], w.clubs[pm.awayId]).derby;
+  return h('div', { style: 'text-align:center;margin-top:8px' }, h('button', { class: 'btn small', onclick: () => {
+    const iv = preMatchInterview(w, opp, derby);
+    modal('🎤 Maç Önü Basın Toplantısı', h('div', null, h('p', null, h('b', null, 'Muhabir: '), `“${iv.question}”`),
+      h('div', { class: 'press-answers' }, iv.answers.map((a) => h('button', { class: 'btn small', onclick: () => {
+        const t = givePreInterview(w, key, a.tone);
+        document.querySelectorAll('.modal-wrap').forEach((m) => m.remove());
+        toast(t, 'info'); autosave(); rerender();
+      } }, `${TONE_TR[a.tone].icon} ${TONE_TR[a.tone].label}: “${a.text}”`)))), [{ label: 'Konuşmadan geç', onClick: () => {} }]);
+  } }, '🎤 Basın toplantısına çık'));
 }
 
 function cupsCard(w: World): HTMLElement | null {
@@ -174,6 +204,52 @@ function cupView(w: World, id: string): HTMLElement {
         table.map((r, i) => h('tr', { class: [r.club === me ? 'me' : '', i < 8 ? 'promo' : i < 24 ? 'playoff' : 'releg'].join(' ') }, h('td', null, i + 1), h('td', null, nm(r.club)), ...[r.p, r.w, r.d, r.l, `${r.gf}:${r.ga}`, r.pts].map((v) => h('td', { class: 'num' }, v))))),
       h('p', { class: 'small muted' }, 'Yeşil: Son 16 · Mavi: play-off turu · Kırmızı: elenir')) : null,
     lastPlayed ? h('div', { class: 'card' }, h('h3', null, lastPlayed.name), h('table', null, lastPlayed.ties.map(tieRow))) : null);
+}
+
+// ------------------------------------------------------------------ SOYUNMA ODASI
+function locker(w: World): HTMLElement {
+  const p = userPlayer(w);
+  const club = userClub(w);
+  if (!club) return h('div', { class: 'card' }, h('p', { class: 'muted' }, 'Bir kulübün olmadan soyunma odası yok. Transfer tekliflerini değerlendir.'));
+  const L = ensureLocker(w);
+  const pct = (v: number) => Math.round((v + 100) / 2);
+  const groups = h('div', { class: 'card', style: 'grid-column:1/-1' }, h('h3', null, '👥 Soyunma Odası Grupları'),
+    h('div', { class: 'groups' }, L.groups.map((g) => {
+      const leader = g.leader != null ? w.players[g.leader] : null;
+      const sup = groupSupport(L, g);
+      return h('div', { class: 'group' }, h('b', null, `${GROUP_META[g.key].icon} ${g.name}`), h('div', { class: 'small muted' }, `${g.members.length} oyuncu · Lider: ${leader ? `${leader.fn} ${leader.ln} (${leader.age})` : '—'}`),
+        bar('Grup morali', g.mood), bar(`Sana desteği (${sup >= 25 ? 'arkanda' : sup <= -25 ? 'karşında' : 'tarafsız'})`, pct(sup)));
+    })),
+    h('p', { class: 'small muted' }, 'Grupların desteği takım uyumunu, hocanın sana güvenini ve kriz anlarında kimin yanında duracağını belirler. Moral çok düşerse liderler hocaya cephe alır.'));
+  const rels = relList(w);
+  const relRow = (x: { p: typeof p; rel: number }) => h('tr', null, h('td', null, `${x.p.fn} ${x.p.ln}`), h('td', { class: 'small muted' }, `${x.p.pos} · ${x.p.age}`), h('td', { class: 'small' }, relLabel(x.rel)), h('td', { class: 'num' }, Math.round(x.rel)));
+  const relCard = h('div', { class: 'card' }, h('h3', null, '🤝 İlişki Ağı'),
+    h('div', { class: 'small muted' }, 'Arkadaşlarınla birlikte gol/asist ürettikçe bağ güçlenir; yakın arkadaşların maç anlarında pas uyumu bonusu verir.'),
+    h('table', null, rels.slice(0, 6).map(relRow)), h('h3', { style: 'margin-top:10px' }, 'Mesafeli olduğun'), h('table', null, rels.slice(-3).reverse().map(relRow)),
+    L.formerMates.length ? h('p', { class: 'small' }, `Eski dostlar: ${L.formerMates.slice(0, 6).map((id) => L.names[id] ?? (w.players[id] ? `${w.players[id].fn} ${w.players[id].ln}` : '?')).join(', ')}`) : null);
+  // görüşme
+  const av = meetingAvailable(w);
+  const posSel = h('select', null, (['ST', 'W', 'AM', 'CM', 'DM', 'FB', 'CB'] as Pos[]).filter((x) => x !== p.pos).map((x) => h('option', { value: x }, POS_TR[x]))) as HTMLSelectElement;
+  const cands = transferCandidates(w);
+  const candSel = h('select', null, cands.length ? cands.map((c) => h('option', { value: c.id }, `${c.fn} ${c.ln} (${POS_TR[c.pos]}, ${ovr(c)}) — ${c.club ? w.clubs[c.club].short : 'serbest'}${L.formerMates.includes(c.id) ? ' · eski dost' : ''}`)) : h('option', { value: '' }, 'Uygun aday yok')) as HTMLSelectElement;
+  const meet = (k: MeetingKind, arg?: string | number) => () => { const r = coachMeeting(w, k, arg); toast(r.text, r.ok ? 'good' : 'info'); autosave(); rerender(); };
+  const trust = coachTrust(w);
+  const meetCard = h('div', { class: 'card' }, h('h3', null, `🗣️ Hocayla Özel Görüşme — ${club.staff.coach}`),
+    h('div', { class: 'small muted' }, `Hocanın sana güveni: ${trust >= 60 ? 'yüksek' : trust >= 40 ? 'orta' : 'düşük'} · ${L.benchStreak ? `${L.benchStreak} maçtır forma giymedin` : 'forma süren düzenli'}`),
+    av.ok ? null : h('p', null, badge(av.reason ?? '', '')),
+    h('div', { class: 'btnrow' }, h('button', { class: 'btn small', disabled: !av.ok, onclick: meet('sure') }, MEETING_TR.sure)),
+    h('div', { class: 'row' }, posSel, h('button', { class: 'btn small', disabled: !av.ok, onclick: () => meet('mevki', posSel.value)() }, MEETING_TR.mevki)),
+    h('div', { class: 'row' }, candSel, h('button', { class: 'btn small', disabled: !av.ok || !cands.length, onclick: () => meet('transfer', Number(candSel.value))() }, MEETING_TR.transfer)),
+    h('div', { class: 'btnrow' }, h('button', { class: 'btn small danger', disabled: !av.ok || L.listed, onclick: () => modal('Ayrılık talebi', 'Hocaya ve başkana ayrılmak istediğini söylemek üzeresin. Taraftar ve takım arkadaşların tepki gösterebilir.', [
+      { label: 'Vazgeç', onClick: () => {} }, { label: 'Talep et', kind: 'danger', onClick: meet('ayrilik') }]) }, L.listed ? 'Transfer listesindesin' : MEETING_TR.ayrilik)),
+    L.promises.length ? h('div', null, h('h3', { style: 'margin-top:10px' }, '📜 Sözler'), h('ul', { class: 'news' }, L.promises.map((pr) => h('li', { class: 'small' }, `${pr.status === 'open' ? '⏳' : pr.status === 'kept' ? '✅' : '❌'} ${pr.text}${pr.kind === 'sure' && pr.status === 'open' ? ` (${pr.progress}/${pr.target})` : ''}`)))) : null);
+  const run = clubRun(w, club.id);
+  const runCard = h('div', { class: 'card' }, h('h3', null, '📈 Takımın Gidişatı'),
+    h('p', null, `Son maçlar: ${run.form || '—'} · İç sahada yenilmezlik: ${run.homeStreak} · Galibiyetsiz: ${run.winless}`),
+    run.fortress ? badge('🏰 Stadyum kaleye döndü: iç sahada ekstra destek', 'green') : null,
+    L.protest || run.protest ? badge('📢 Taraftar protestosu: iç saha maçlarında tribünler gergin', 'red') : null,
+    h('h3', { style: 'margin-top:10px' }, '🗂️ Soyunma Odası Günlüğü'), L.log.length ? h('ul', { class: 'news' }, L.log.slice(0, 10).map((x) => h('li', { class: 'small' }, x))) : h('p', { class: 'muted small' }, 'Henüz kayda değer bir şey yok.'));
+  return h('div', { class: 'grid2' }, groups, meetCard, relCard, runCard);
 }
 
 // ------------------------------------------------------------------ OYUNCU
@@ -353,7 +429,18 @@ function media(w: World): HTMLElement {
       r.tactics?.length ? h('div', { class: 'small muted' }, `Saha kenarı: ${r.tactics.join(' · ')}`) : null,
       h('h3', null, '📺 Stüdyo Yorumları'), r.pundits.map((pd) => h('div', { class: 'pundit' }, h('div', { class: 'av' }, pd.name.split(' ').map((x) => x[0]).join('')), h('div', null, h('b', null, pd.name), h('div', { class: 'small muted' }, pd.role), h('div', null, `“${pd.text}”`)))),
       r.varLog.length ? h('div', null, h('h3', { style: 'margin-top:12px' }, '🖥️ VAR Özeti'), h('table', null, r.varLog.map((v) => h('tr', null, h('td', null, `${v.minute}'`), h('td', null, v.onField, ' → ', h('b', null, v.final)), h('td', null, v.ofr ? badge('Monitör', 'gold') : badge('AVAR')))))) : null) : null,
+    social(w),
     h('div', { style: 'display:grid;gap:10px' }, h('h3', null, '📰 Gazete Manşetleri'), w.media.slice(0, 14).map(paper)));
+}
+
+function social(w: World): HTMLElement {
+  const L = ensureLocker(w);
+  const fmt = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} Mn` : n >= 1e3 ? `${(n / 1e3).toFixed(1)} B` : String(n));
+  return h('div', { class: 'card social' }, h('h3', null, '📱 Sosyal Medya'),
+    h('div', { class: 'small muted' }, `${fmt(L.followers)} takipçi`),
+    L.trends.length ? h('div', { class: 'trends' }, h('b', { class: 'small' }, 'Gündemde: '), L.trends.map((t) => h('span', { class: 'trend' }, t))) : null,
+    L.social.length ? h('div', { class: 'posts' }, L.social.slice(0, 12).map((s) => h('div', { class: `post ${s.tone}` },
+      h('div', { class: 'small' }, h('b', null, s.author), ' ', h('span', { class: 'muted' }, `${s.handle} · ${s.week}. hf`)), h('div', null, s.text), h('div', { class: 'small muted' }, `♥ ${fmt(s.likes)}`)))) : h('p', { class: 'muted small' }, 'Henüz hakkında konuşulmuyor. Sahada ses getir!'));
 }
 
 // ------------------------------------------------------------------ KAYIT

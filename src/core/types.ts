@@ -213,6 +213,37 @@ export interface CareerUser {
   sigGoals?: number; // kariyer boyunca imza hareketiyle atılan gol
 }
 
+// ---------------------------------------------------------------- Aşama 4: soyunma odası ve medya
+export type GroupKey = 'veteran' | 'genc' | 'yerli' | 'yabanci';
+export interface LockerGroup { key: GroupKey; name: string; leader: number | null; members: number[]; mood: number; stance: number }
+export type PromiseKind = 'sure' | 'mevki';
+export interface CoachPromise { kind: PromiseKind; text: string; season: number; due: number; target: number; progress: number; status: 'open' | 'kept' | 'broken'; data?: string }
+export type Tone = 'humble' | 'bold' | 'defend' | 'fans';
+export interface LockerChoice { key: string; label: string; hint: string }
+export interface LockerEvent { id: string; kind: string; title: string; text: string; choices: LockerChoice[]; week: number; season: number; pid?: number; def: string }
+export interface SocialPost { season: number; week: number; author: string; handle: string; text: string; likes: number; tone: 'good' | 'bad' | 'neutral'; kind: 'fan' | 'rival' | 'press' | 'mate' | 'user' }
+export interface LockerState {
+  club: string | null;
+  groups: LockerGroup[];
+  rel: Record<number, number>; // takım arkadaşlarıyla ilişki (-100..100)
+  names: Record<number, string>; // ayrılan arkadaşların adları
+  formerMates: number[]; // ayrılan yakın arkadaşlar (yeniden buluşma)
+  promises: CoachPromise[];
+  benchStreak: number;
+  lastApps: number;
+  lastMeeting: number; // mutlak hafta (sezon*100+hafta)
+  event: LockerEvent | null;
+  log: string[];
+  pre: { tone: Tone; key: string; claim: boolean } | null;
+  postDone: string;
+  social: SocialPost[];
+  trends: string[];
+  followers: number;
+  rushed: boolean;
+  protest: number;
+  listed: boolean; // transfer listesinde
+}
+
 export interface World {
   version: number;
   seed: number;
@@ -232,6 +263,7 @@ export interface World {
   refs?: Referee[];
   cups?: Cup[];
   national?: NationalState;
+  locker?: LockerState;
   awards?: { season: string; list: Award[]; ballon: { name: string; club: string; score: number; pid: number }[] }[];
   user: CareerUser;
 }
