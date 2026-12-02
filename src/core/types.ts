@@ -244,6 +244,29 @@ export interface LockerState {
   listed: boolean; // transfer listesinde
 }
 
+// ---------------------------------------------------------------- Aşama 5: yaşam dengesi ve gelişim
+export type TraitKey = 'plase' | 'frikik' | 'pres' | 'patlama' | 'hava' | 'buz' | 'lider' | 'demir';
+export type InvestKind = 'bank' | 'gayrimenkul' | 'isletme' | 'fon';
+export interface Investment { id: string; kind: InvestKind; name: string; cost: number; value: number; since: number; failed?: boolean }
+export interface LifeState {
+  load: number; // birikmiş fiziksel yük 0-100
+  stress: number; // 0-100
+  nightlife: number; // 0-100
+  focus: number; // 0-100 odak
+  chronic: { zone: string; level: number }[]; // eski sakatlık bölgeleri (1-3)
+  rehab: { left: number; fear: number; zone: string } | null;
+  savings: number; // vadeli hesap
+  investments: Investment[];
+  traits: TraitKey[];
+  traitXp: Partial<Record<TraitKey, number>>;
+  mentor: number | null; // seni çalıştıran ağabey
+  mentee: number | null; // senin çalıştırdığın genç
+  offDone: string; // son seçilen sezon arası anahtarı (sezon-yaz/kış)
+  sponsorStrikes: Record<string, number>;
+  friendlies: string[]; // hazırlık maçları sonuçları
+  incomeLog: number; // son hafta pasif gelir
+}
+
 export interface World {
   version: number;
   seed: number;
@@ -264,6 +287,7 @@ export interface World {
   cups?: Cup[];
   national?: NationalState;
   locker?: LockerState;
+  life?: LifeState;
   awards?: { season: string; list: Award[]; ballon: { name: string; club: string; score: number; pid: number }[] }[];
   user: CareerUser;
 }

@@ -8,7 +8,8 @@ import { standings } from '../../engine/fixtures';
 import { playWeek, isSeasonOver } from '../../engine/season';
 import { pendingMatch, pendingTeams, simPending, matchKey } from '../../engine/pending';
 import { ensureLocker, groupSupport, relList, relLabel, coachMeeting, meetingAvailable, coachTrust, MEETING_TR, transferCandidates, resolveEvent, preMatchInterview, givePreInterview, TONE_TR, GROUP_META, clubRun, type MeetingKind } from '../../engine/locker';
-import type { Pos } from '../../core/types';
+import type { Pos, TraitKey } from '../../core/types';
+import { ensureLife, injuryMul, riskLabel, TRAITS, trainWeakness, rehabSession, weakest, setMentee, INVEST, invest, sellInvestment, deposit, withdraw, netWorth, OFF_TR, offCost, offSeasonPhase, offSeasonChoice, type OffKey } from '../../engine/life';
 import { clubCupStatus, cupTable } from '../../engine/cups';
 import { nationName, nationFlag, NATIONS, windowWeeks } from '../../engine/national';
 import { TRAINING, LIFESTYLE, EVENTS, CAT_TR, lifestyleOf, attendEvent, type LifestyleCat, train, rest, pressActivity, teamBonding, buyLifestyle, sellLifestyle, acceptOffer, rejectOffer, acceptSponsor, rejectSponsor, terminateContract } from '../../engine/career';
@@ -21,7 +22,7 @@ import { matchScreen } from './match';
 import { seasonEndScreen } from './seasonEnd';
 import { menuScreen } from './menu';
 
-const TABS: [string, string][] = [['home', '🏠 Ana Sayfa'], ['player', '👤 Oyuncu'], ['league', '🏆 Lig'], ['club', '🏟️ Kulüp'], ['transfer', '✍️ Transfer'], ['locker', '🚪 Soyunma'], ['life', '💎 Yaşam'], ['media', '📰 Medya'], ['save', '💾 Kayıt']];
+const TABS: [string, string][] = [['home', '🏠 Ana Sayfa'], ['player', '👤 Oyuncu'], ['league', '🏆 Lig'], ['club', '🏟️ Kulüp'], ['transfer', '✍️ Transfer'], ['locker', '🚪 Soyunma'], ['dev', '🩺 Gelişim'], ['life', '💎 Yaşam'], ['media', '📰 Medya'], ['save', '💾 Kayıt']];
 
 export function hubScreen(): HTMLElement {
   const w = app.world!;
@@ -29,7 +30,7 @@ export function hubScreen(): HTMLElement {
   const club = userClub(w);
   const content = h('div', { class: 'content' });
   const render = () => {
-    content.replaceChildren(({ home, player, league, club: clubTab, transfer, locker, life, media, save } as Record<string, (w: World) => HTMLElement>)[app.tab](w));
+    content.replaceChildren(({ home, player, league, club: clubTab, transfer, locker, dev, life, media, save } as Record<string, (w: World) => HTMLElement>)[app.tab](w));
     tabs.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', (t as HTMLElement).dataset.k === app.tab));
   };
   const tabs = h('nav', { class: 'tabs' }, TABS.map(([k, label]) => h('button', { class: 'tab', 'data-k': k, onclick: () => { app.tab = k; render(); } }, label)));
@@ -118,7 +119,9 @@ function home(w: World): HTMLElement {
   const evCard = L.event ? h('div', { class: 'card event-card' }, h('h3', null, L.event.title), h('p', null, L.event.text),
     h('div', { class: 'btnrow' }, L.event.choices.map((c) => h('button', { class: 'btn small', title: c.hint, onclick: () => { toast(resolveEvent(w, c.key), 'info'); autosave(); rerender(); } }, c.label))),
     h('div', { class: 'small muted' }, L.event.choices.map((c) => `${c.label}: ${c.hint}`).join(' · '))) : null;
-  return h('div', { class: 'grid2' }, evCard, matchCard, status, cupsCard(w), nationalCard(w), activity, clubCard, head ? paper(head) : null, news);
+  const ph = offSeasonPhase(w);
+  const offCard = ph ? offSeasonCard(w, ph) : null;
+  return h('div', { class: 'grid2' }, offCard, evCard, matchCard, status, cupsCard(w), nationalCard(w), activity, clubCard, head ? paper(head) : null, news);
 }
 
 function afterWeek(): void {
@@ -126,6 +129,18 @@ function afterWeek(): void {
   autosave();
   if (isSeasonOver(w) && !pendingMatch(w)) show(seasonEndScreen);
   else rerender();
+}
+
+function offSeasonCard(w: World, ph: 'yaz' | 'kis'): HTMLElement {
+  const focus = h('select', null, h('option', { value: 'teknik' }, 'Teknik (top sürme, pas)'), h('option', { value: 'sut' }, 'Şut & bitiricilik'), h('option', { value: 'fizik' }, 'Fizik (hız, dayanıklılık)')) as HTMLSelectElement;
+  return h('div', { class: 'card event-card' }, h('h3', null, ph === 'yaz' ? '☀️ Yaz Arası — Sezona nasıl hazırlanacaksın?' : '❄️ Kış Arası — İkinci yarıya hazırlık'),
+    h('p', { class: 'small muted' }, 'Seçimin enerji, sakatlık direnci, stres ve sezona başlangıç formunu etkiler. Bir kez seçebilirsin.'),
+    h('div', { class: 'offs' }, (Object.keys(OFF_TR) as OffKey[]).map((k) => {
+      const o = OFF_TR[k];
+      const cost = offCost(w, k, ph);
+      return h('div', { class: 'off' }, h('b', null, `${o.icon} ${o.label}`), h('div', { class: 'small muted' }, o.desc), k === 'ozel' ? focus : null,
+        h('button', { class: 'btn small primary', disabled: w.user.money < cost, onclick: () => { toast(offSeasonChoice(w, k, focus.value as 'sut' | 'fizik' | 'teknik'), 'good'); autosave(); rerender(); } }, cost ? `Seç (${money(cost)})` : 'Seç (ücretsiz)'));
+    })));
 }
 
 function runBadges(w: World, homeId: string): HTMLElement | null {
@@ -250,6 +265,62 @@ function locker(w: World): HTMLElement {
     L.protest || run.protest ? badge('📢 Taraftar protestosu: iç saha maçlarında tribünler gergin', 'red') : null,
     h('h3', { style: 'margin-top:10px' }, '🗂️ Soyunma Odası Günlüğü'), L.log.length ? h('ul', { class: 'news' }, L.log.slice(0, 10).map((x) => h('li', { class: 'small' }, x))) : h('p', { class: 'muted small' }, 'Henüz kayda değer bir şey yok.'));
   return h('div', { class: 'grid2' }, groups, meetCard, relCard, runCard);
+}
+
+// ------------------------------------------------------------------ GELİŞİM & SAĞLIK
+function dev(w: World): HTMLElement {
+  const p = userPlayer(w);
+  const L = ensureLife(w);
+  const club = userClub(w);
+  const mul = injuryMul(w);
+  const done = w.user.trainedThisWeek;
+  const health = h('div', { class: 'card' }, h('h3', null, '🩺 Sağlık ve Yük'),
+    h('p', null, 'Sakatlık riski: ', badge(`${riskLabel(mul)} (×${mul.toFixed(2)})`, mul < 0.8 ? 'green' : mul < 1.15 ? '' : 'red')),
+    bar('Fiziksel yük (sık maç, yorgunluk)', L.load), bar('Stres', L.stress), bar('Gece hayatı', L.nightlife), bar('Odak', L.focus),
+    p.inj ? h('p', null, badge(`Sakat: ${p.inj.name} — ${p.inj.weeks} hafta`, 'red')) : null,
+    L.rehab ? h('p', null, badge(`Rehabilitasyon: ${L.rehab.left} maç kademeli dönüş · korku %${Math.round(L.rehab.fear)}`, 'gold')) : null,
+    L.chronic.length ? h('div', { class: 'small' }, '⚠️ Hassas bölgeler: ', L.chronic.map((c) => `${c.zone} (${'●'.repeat(Math.max(1, Math.round(c.level)))})`).join(', ')) : h('div', { class: 'small muted' }, 'Kronik hassas bölge yok.'),
+    h('p', { class: 'small muted' }, 'Risk rastgele değil: yük, stres, gece hayatı, yaş ve eski sakatlık bölgeleri birikir. Dinlenme, fizyoterapi ve kişisel ekip (Yaşam) riski düşürür.'),
+    h('div', { class: 'btnrow' },
+      h('button', { class: 'btn small', disabled: done, onclick: () => { toast(rehabSession(w), 'info'); autosave(); rerender(); } }, '🧑‍⚕️ Fizyoterapi seansı'),
+      h('button', { class: 'btn small primary', disabled: done || !!p.inj, onclick: () => { toast(trainWeakness(w), 'good'); autosave(); rerender(); } }, `🎯 Zayıf yön çalışması (${weakest(p).map((i) => ATTR_TR[ATTRS[i]]).join(', ')})`)));
+  const traits = h('div', { class: 'card' }, h('h3', null, '⭐ Özel Yetenekler'),
+    h('p', { class: 'small muted' }, 'Sahada yaptıklarınla açılır: plase goller, frikik golleri, kafa golleri, çalımlar, 90 dakikalık maçlar…'),
+    h('div', { class: 'traits' }, (Object.keys(TRAITS) as TraitKey[]).map((k) => {
+      const t = TRAITS[k];
+      const has = L.traits.includes(k);
+      const xp = Math.min(t.need, L.traitXp[k] ?? 0);
+      return h('div', { class: `trait ${has ? 'on' : ''}` }, h('b', null, `${t.icon} ${t.label}`), h('div', { class: 'small muted' }, t.desc),
+        has ? badge('Açıldı', 'green') : bar(`İlerleme ${Math.floor(xp)}/${t.need}${t.req && !t.req(p) ? ' · özellik şartı eksik' : ''}`, (xp / t.need) * 100));
+    })));
+  const mentor = L.mentor != null ? w.players[L.mentor] : null;
+  const mentee = L.mentee != null ? w.players[L.mentee] : null;
+  const youngs = club ? club.squad.map((id) => w.players[id]).filter((m) => m && !m.user && m.age <= 21) : [];
+  const sel = h('select', null, youngs.map((m) => h('option', { value: m.id, selected: m.id === L.mentee }, `${m.fn} ${m.ln} (${m.age}, ${POS_TR[m.pos]})`))) as HTMLSelectElement;
+  const mentorCard = h('div', { class: 'card' }, h('h3', null, '🧑‍🏫 Mentorluk'),
+    h('p', { class: 'small' }, mentor ? `Ağabeyin ${mentor.fn} ${mentor.ln} her hafta soğukkanlılık ve liderlik gelişimine katkı sağlıyor.` : 'Bir ağabeyin yok. Soyunma odasındaki tecrübeliler teklif ederse kabul edebilirsin.'),
+    p.age >= 28 ? h('div', null, h('p', { class: 'small' }, mentee ? `Öğrencin: ${mentee.fn} ${mentee.ln}` : 'Bir genci yanına alıp yetiştirebilirsin (liderlik + takım uyumu).'),
+      youngs.length ? h('div', { class: 'row' }, sel, h('button', { class: 'btn small', onclick: () => { toast(setMentee(w, Number(sel.value)), 'good'); autosave(); rerender(); } }, 'Mentor ol')) : h('p', { class: 'muted small' }, 'Takımda 21 yaş altı oyuncu yok.'))
+      : h('p', { class: 'small muted' }, '28 yaşından sonra gençlere mentorluk yapabilirsin.'));
+  return h('div', { class: 'grid2' }, health, traits, mentorCard,
+    L.friendlies.length ? h('div', { class: 'card' }, h('h3', null, '🤝 Hazırlık Maçları'), h('ul', { class: 'news' }, L.friendlies.map((f) => h('li', null, f)))) : null);
+}
+
+function finance(w: World): HTMLElement {
+  const L = ensureLife(w);
+  const amt = h('input', { type: 'number', value: '10000', min: '0', step: '1000' }) as HTMLInputElement;
+  return h('div', { class: 'grid2' },
+    h('div', { class: 'card' }, h('h3', null, '🏦 Banka'),
+      h('p', null, `Nakit: ${money(w.user.money)} · Vadeli hesap: ${money(L.savings)} (yıllık ~%4)`),
+      h('p', null, h('b', null, `Net servet: ${money(netWorth(w))}`), h('span', { class: 'small muted' }, ` · son hafta pasif gelir ${money(L.incomeLog)}`)),
+      h('div', { class: 'row' }, amt, h('button', { class: 'btn small', onclick: () => { toast(deposit(w, Number(amt.value))); rerender(); } }, 'Yatır'), h('button', { class: 'btn small', onclick: () => { toast(withdraw(w, Number(amt.value))); rerender(); } }, 'Çek')),
+      h('p', { class: 'small muted' }, 'Futbol kariyeri kısa: birikim ve yatırımlar emeklilik ekranında servetine yansır. Lüks harcamalar odağını dağıtır.')),
+    h('div', { class: 'card' }, h('h3', null, '📈 Yatırımların'),
+      L.investments.length ? h('table', null, L.investments.map((i) => h('tr', null, h('td', null, `${i.name}${i.failed ? ' (iflas)' : ''}`), h('td', { class: 'num' }, money(i.value)), h('td', { class: `num small ${i.value >= i.cost ? 'good' : 'bad'}` }, `${i.value >= i.cost ? '+' : ''}${Math.round((i.value / i.cost - 1) * 100)}%`),
+        h('td', null, h('button', { class: 'btn small', onclick: () => { toast(sellInvestment(w, i.id)); rerender(); } }, 'Sat'))))) : h('p', { class: 'muted small' }, 'Henüz yatırımın yok.')),
+    ...Object.entries(INVEST).map(([k, v]) => h('div', { class: 'card', style: 'background:var(--panel2)' }, h('b', null, v.name), h('div', { class: 'small muted' }, `${money(v.cost)} · ${v.desc}`),
+      h('div', { class: 'small' }, [v.yieldW ? `getiri ~${money(Math.round(v.cost * v.yieldW))}/hf` : 'getiri: değer artışı', v.fail ? 'batma riski' : null].filter(Boolean).join(' · ')),
+      h('button', { class: 'btn small primary', style: 'margin-top:6px', disabled: w.user.money < v.cost || (v.minFame ?? 0) > w.user.fame, onclick: () => { toast(invest(w, k), 'good'); rerender(); } }, (v.minFame ?? 0) > w.user.fame ? `🔒 Şöhret ${v.minFame}` : 'Yatırım yap'))));
 }
 
 // ------------------------------------------------------------------ OYUNCU
@@ -381,15 +452,17 @@ function transfer(w: World): HTMLElement {
 }
 
 // ------------------------------------------------------------------ YAŞAM
-let lifeCat: LifestyleCat | 'etkinlik' = 'etkinlik';
+let lifeCat: LifestyleCat | 'etkinlik' | 'finans' = 'etkinlik';
 function life(w: World): HTMLElement {
   const owned = lifestyleOf(w);
   const weekly = owned.reduce((s, l) => s + (l.income ?? 0) - l.upkeep, 0);
   const cats = h('div', { class: 'row', style: 'margin:10px 0' },
+    h('button', { class: `btn small ${lifeCat === 'finans' ? 'on' : ''}`, onclick: () => { lifeCat = 'finans'; rerender(); } }, '💰 Finans'),
     h('button', { class: `btn small ${lifeCat === 'etkinlik' ? 'on' : ''}`, onclick: () => { lifeCat = 'etkinlik'; rerender(); } }, '🎤 Etkinlikler'),
     (Object.keys(CAT_TR) as LifestyleCat[]).map((c) => h('button', { class: `btn small ${lifeCat === c ? 'on' : ''}`, onclick: () => { lifeCat = c; rerender(); } }, CAT_TR[c])));
   let list: HTMLElement;
-  if (lifeCat === 'etkinlik') {
+  if (lifeCat === 'finans') list = finance(w);
+  else if (lifeCat === 'etkinlik') {
     const done = w.user.trainedThisWeek;
     list = h('div', { class: 'grid2' }, EVENTS.map((e) => {
       const locked = (e.minFame ?? 0) > w.user.fame;

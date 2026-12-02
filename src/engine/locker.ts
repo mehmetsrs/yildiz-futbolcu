@@ -220,7 +220,8 @@ export function lockerWeek(w: World, rng: Rng): void {
     g.stance *= 0.985;
   }
   // takım uyumu, grupların desteğine doğru kayar
-  w.user.teamRel = clamp(w.user.teamRel + (50 + avgSupport(L) / 2 - w.user.teamRel) * 0.08, 0, 100);
+  const target = 50 + avgSupport(L) / 2 + (w.life?.traits.includes('lider') ? 8 : 0);
+  w.user.teamRel = clamp(w.user.teamRel + (target - w.user.teamRel) * (w.life?.traits.includes('lider') ? 0.12 : 0.08), 0, 100);
 
   // liderler ve hoca
   const avgMood = L.groups.length ? L.groups.reduce((s, g) => s + g.mood, 0) / L.groups.length : 55;
@@ -511,6 +512,7 @@ export function resolveEvent(w: World, key: string, rng: Rng = new Rng(w.rng ^ 0
     case 'mentor:accept': {
       for (const k of [A.composure, A.technique]) u.xp[k] += 0.6;
       p.fit = clamp(p.fit - 6, 0, 100); if (m) shiftRel(L, m.id, 20); shiftStance(L, 6, 'veteran');
+      if (m && w.life) w.life.mentor = m.id;
       t = `${m ? nameOf(m) : 'Ağabeyin'} ile ekstra çalıştın: soğukkanlılık ve teknik gelişimi hızlandı.`;
       break;
     }
@@ -675,7 +677,7 @@ export function afterUserMatch(w: World, r: MatchReport, key: string, goals: { p
 }
 
 /** Maç anlarında yakın arkadaşlarla pas uyumu: arkadaş ilişkisi oyuncu gücüne bonus. */
-export const chemistry = (w: World, pid: number) => Math.round((w.locker?.rel[pid] ?? 0) / 12);
+export const chemistry = (w: World, pid: number) => Math.round((w.locker?.rel[pid] ?? 0) / 12) + (w.locker?.formerMates.includes(pid) && w.locker.rel[pid] == null ? 5 : 0);
 
 // ---------------------------------------------------------------- SOSYAL MEDYA
 const FAN_NAMES = ['Tribün Çocuğu', 'Kale Arkası', 'Efsane Taraftar', 'Forma Aşığı', 'Deplasman Kralı', 'Maç Bileti Cebimde', 'Doksan Artı', 'Şampiyon Kalp'];

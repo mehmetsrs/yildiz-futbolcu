@@ -1,12 +1,14 @@
 import { A, type Club, type MatchReport, type Player, type Pos, type Referee, type VarLogItem, type World } from '../core/types';
 import { Rng } from '../core/rng';
 import { clamp } from '../core/util';
-import { selectLineup, expectedGoals, pickScorer, pickAssister, recordMatch, rollInjury, type CardEvent, type Goal, type Lineup } from '../engine/quickSim';
+import { selectLineup, expectedGoals, pickScorer, pickAssister, recordMatch, type CardEvent, type Goal, type Lineup } from '../engine/quickSim';
 import { matchConditions, type Conditions } from '../engine/conditions';
 import { assignReferee, cardRatePerMin, dissent, refereeAftermath, refStyle, serveSuspensions } from '../engine/referee';
 import { SIGS, setPieceOrder } from '../engine/identity';
 import { reviewIncident, randomIncident, logItem, offsideScene, boxScene, type VarDecision, type VarIncident } from '../engine/var';
 import { applyRunToMatch, afterUserMatch, chemistry } from '../engine/locker';
+import { injuryMul, userInjury, chronicSignal, lifeAfterMatch, momentSkills, type MomentLogItem } from '../engine/life';
+import { skillsOf, type UserSkills } from './moment';
 import { buildAtmosphere, matchImportance, type Atmosphere, type Importance, type CompKind } from '../engine/atmosphere';
 import { applyResult } from '../engine/fixtures';
 import { punditComments, userHeadline } from '../engine/drama';
@@ -72,6 +74,7 @@ export class LiveMatch {
   shootout: Shootout | null = null;
   /** Maç anahtarı (röportaj eşleşmesi). */
   key = '';
+  momentLog: MomentLogItem[] = [];
   half = 1;
   hg = 0;
   ag = 0;
@@ -163,6 +166,8 @@ export class LiveMatch {
     if (opts.label) this.say(0, opts.label);
     this.say(0, `${this.home.stadium} — ${this.atm.attendance.toLocaleString('tr-TR')} seyirci. ${this.imp.tags.join(' · ') || 'Lig maçı'}`);
     for (const t of runLines) this.say(0, t);
+    if (this.status !== 'out') { const sig = chronicSignal(w, ['agir', 'camur', 'donmus', 'karli'].includes(this.cond.pitch)); if (sig) this.say(0, `⚠️ ${sig}`); }
+    if (this.status !== 'out' && w.life?.rehab && w.life.rehab.fear > 0) this.say(0, `Sakatlık sonrası ilk maçlarından biri — ${w.life.rehab.zone.toLocaleLowerCase('tr-TR')} için içinde hâlâ bir çekince var (korku %${Math.round(w.life.rehab.fear)}).`);
     if (this.atm.choreo.length) this.say(0, `Tribünlerde muhteşem ${this.atm.choreo.map((c) => c.kind).join(' ve ')} koreografisi!`);
     this.say(0, `Hava: ${this.cond.label}`);
     this.say(0, `Hakem: ${this.ref.name} (${refStyle(this.ref)})`);
@@ -232,8 +237,8 @@ export class LiveMatch {
     if (this.userOn) {
       this.userFit = clamp(this.userFit - 0.32 * (1.35 - this.user.a[A.stamina] / 160) * this.cond.fatigueMul * TACTIC_FX[this.tactic[this.userSide]][2] * (this.role === 'serbest' || this.role === 'derin' ? 1.08 : 1), 5, 100);
       if (this.userFit < 28 && eff > 60 && this.rng.chance(0.08)) this.subOff(m, 'Yorgunluk nedeniyle oyundan alındın.');
-      else if (this.rng.chance(0.0012 * this.cond.injuryMul * (1 + (60 - Math.min(60, this.userFit)) / 20))) {
-        this.user.inj = rollInjury(this.rng);
+      else if (this.rng.chance(0.0011 * this.cond.injuryMul * injuryMul(this.w) * (1 + (60 - Math.min(60, this.userFit)) / 20))) {
+        this.user.inj = userInjury(this.w, this.rng);
         this.subOff(m, `Sakatlandın: ${this.user.inj.name} (${this.user.inj.weeks} hafta). Sedyeyle oyundan çıkıyorsun...`);
       }
     }
@@ -537,8 +542,14 @@ export class LiveMatch {
   }
 
   /** Bir kullanıcı anının sonucunu işler. */
+  /** Kullanıcının anlık becerileri: özel yetenekler, korku eşiği, akış. */
+  momentSkills(kind: MomentKind): UserSkills {
+    return momentSkills(this.w, { ...skillsOf(this.user), fit: this.userFit, flow: this.flow }, kind);
+  }
+
   applyMoment(kind: MomentKind, r: MomentResult): void {
     const m = this.minute;
+    this.momentLog.push({ kind, outcome: r.outcome, scorer: r.scorer ?? undefined, dribbles: r.dribblesWon });
     const side = this.userSide;
     this.us.shots += r.shots;
     this.us.onTarget += r.onTarget;
@@ -661,6 +672,7 @@ export class LiveMatch {
     this.ref.red += this.cards.filter((c) => c.kind !== 'Y').length;
     refereeAftermath(w, this.ref, report, this.imp.score, this.rng);
     u.lastReport = report;
+    lifeAfterMatch(w, this.minutesPlayed, rating, this.momentLog);
     afterUserMatch(w, report, this.key, this.goals, this.myLineup.xi.map((x) => x.id).filter((id) => id !== this.user.id));
     u.reports.unshift(report);
     if (u.reports.length > 40) u.reports.length = 40;

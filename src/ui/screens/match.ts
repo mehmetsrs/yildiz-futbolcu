@@ -147,7 +147,7 @@ export function matchScreen(): HTMLElement {
   // ---------------------------------------------------------------- olay işleme
   const startMoment = (kind: MomentKind) => {
     const cast = lm.momentCast();
-    st = createMoment(kind, lm.momentPos, { ...skillsOf(lm.user), fit: lm.userFit, flow: lm.flow }, lm.user.id % 30 + 1, lm.user.ln, cast.mates, cast.defs, cast.gk, (w.rng ^ (lm.minute * 7919) ^ Math.floor(performance.now())) | 0, lm.momentCond);
+    st = createMoment(kind, lm.momentPos, lm.momentSkills(kind), lm.user.id % 30 + 1, lm.user.ln, cast.mates, cast.defs, cast.gk, (w.rng ^ (lm.minute * 7919) ^ Math.floor(performance.now())) | 0, lm.momentCond);
     stKind = kind;
     chip = false;
     doneT = 0;
@@ -220,7 +220,7 @@ export function matchScreen(): HTMLElement {
     r.col.userTeam = k.side;
     const t = k.taker;
     r.takerLabel = k.isUser ? null : t.ln;
-    st = createMoment('penalty', 'ST', { ...skillsOf(t), fit: 100, flow: k.isUser ? lm.flow : 0 }, (Math.abs(t.id) % 30) + 1, t.ln, [], [], lm.shootoutKeeper(k.side), (w.rng ^ (lm.shootout!.kicks.length * 977) ^ Math.floor(performance.now())) | 0, lm.momentCond);
+    st = createMoment('penalty', 'ST', k.isUser ? lm.momentSkills('penalty') : { ...skillsOf(t), fit: 100, flow: 0 }, (Math.abs(t.id) % 30) + 1, t.ln, [], [], lm.shootoutKeeper(k.side), (w.rng ^ (lm.shootout!.kicks.length * 977) ^ Math.floor(performance.now())) | 0, lm.momentCond);
     stKind = 'penalty';
     doneT = 0;
     soAi = !k.isUser;
@@ -267,7 +267,7 @@ export function matchScreen(): HTMLElement {
         const ev = lm.queue.shift()!;
         if (ev.type === 'moment') {
           const cast = lm.momentCast();
-          const s = createMoment(ev.kind, lm.momentPos, { ...skillsOf(lm.user), flow: lm.flow }, 9, lm.user.ln, cast.mates, cast.defs, cast.gk, guard * 131 + 7, lm.momentCond);
+          const s = createMoment(ev.kind, lm.momentPos, lm.momentSkills(ev.kind), 9, lm.user.ln, cast.mates, cast.defs, cast.gk, guard * 131 + 7, lm.momentCond);
           lm.applyMoment(ev.kind, autoPlay(s));
         } else if (ev.type === 'text' && ev.important) say(ev.text, true);
       }

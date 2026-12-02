@@ -209,7 +209,7 @@ describe('kayıt v4', () => {
     delete (w as Partial<World>).locker;
     w.version = 3;
     const m = migrate(JSON.parse(JSON.stringify(w)));
-    expect(m.version).toBe(4);
+    expect(m.version).toBeGreaterThanOrEqual(4);
     expect(m.locker!.groups.length).toBeGreaterThan(1);
   });
 });

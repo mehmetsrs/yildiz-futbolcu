@@ -2,6 +2,7 @@ import { makeReferees } from '../engine/referee';
 import { assignSignatures } from '../engine/identity';
 import { setupCups } from '../engine/cups';
 import { ensureLocker } from '../engine/locker';
+import { ensureLife } from '../engine/life';
 import { setupNational } from '../engine/national';
 import { Rng } from '../core/rng';
 import type { World } from '../core/types';
@@ -127,6 +128,8 @@ export function migrate(w: World): World {
   if (!w.awards) w.awards = [];
   // v4: soyunma odası ve medya
   ensureLocker(w);
+  // v5: yaşam dengesi
+  ensureLife(w);
   w.version = SAVE_VERSION;
   return w;
 }

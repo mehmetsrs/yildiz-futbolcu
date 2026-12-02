@@ -7,7 +7,7 @@ mevcut oyunun kopyası değildir.)
 ```bash
 npm install        # yalnızca geliştirme araçları (çalışma zamanı bağımlılığı YOK)
 npm run dev        # geliştirme sunucusu
-npm test           # 57 birim/entegrasyon testi (motor, maç, VAR, kayıt, denge, Aşama 2–4)
+npm test           # 70 birim/entegrasyon testi (motor, maç, VAR, kayıt, denge, Aşama 2–5)
 npm run build      # dist/ — statik, çevrimdışı PWA (Service Worker dahil)
 ```
 
@@ -124,6 +124,19 @@ yorumcularında (eski hakem yorumcu) özetlenir.
 - **Kale ve protesto**: iç sahada 5+ maç yenilmezlik "KALE" atmosferi (ek ev avantajı); kötü seride taraftar protestosu (yarı boş, gergin tribün, hocaya baskı).
 - Sıcaklık modeli düzeltildi: aylara göre yumuşak eğri, akşam/gece maçları daha serin, sıcak havada sağanak nadir.
 
+## 6e. Aşama 5 — tamamlandı (v5)
+- **Birikimli sakatlık riski** (`engine/life.ts`): fiziksel yük (sık maç, yorgunluk), stres, gece hayatı, yaş ve kronik bölgeler çarpan üretir
+  (Gelişim sekmesinde "Sakatlık riski" etiketi). Aşırı yükte antrenman sakatlığı; maç içi sakatlık olasılığı da bu çarpana bağlı.
+- **Kronik bölgeler**: ağır sakatlık bölgeye iz bırakır; ağır zemin/yorgunlukta maç öncesi "sinyal" verir, nüksetme ihtimali artar.
+- **Rehabilitasyon ve korku eşiği**: ağır sakatlık sonrası birkaç hafta kademeli dönüş (antrenman ×0.6, kadroda geri planda);
+  ikili mücadelede güç/top sürme/soğukkanlılık düşer, başarılı anlar korkuyu yener.
+- **Özel yetenekler**: plase bitirici, frikik ustası, pres canavarı, çalım sonrası patlama, hava hakimi, buz gibi, saha içi lider, demir adam —
+  sahada yaptıklarınla açılır, maç anlarında ve risk modelinde etkili.
+- **Zayıf yön çalışması, fizyoterapi seansı, mentorluk** (ağabeyden öğren; 28 yaşından sonra genç bir oyuncuya mentor ol).
+- **Kişisel finans**: vadeli hesap (faiz), endeks/altın fonu, kiralık daire, dükkân, rezidans, kafe/spor salonu/futbol okulu (batma riski);
+  net servet emeklilik ekranında. **Sponsor denetimi**: şartlar (form/gece hayatı) 6 haftada bir kontrol edilir; iki ihlalde sözleşme biter.
+- **Sezon arası seçimleri** (yaz/kış): özel antrenman, kondisyon kampı, tatil, aile zamanı (maaşa göre ölçekli fiyat); yaz hazırlık maçları.
+
 ## 7. Yol haritası (sonraki aşamalar)
 
 **Aşama 2 — Maç derinliği ve saha koşulları** ✅ (kalanlar: kaleci kariyeri, savunma anları, interaktif korner)
@@ -150,7 +163,7 @@ yorumcularında (eski hakem yorumcu) özetlenir.
 - Hocayla özel görüşmeler: oynama süresi, pozisyon değişikliği, transfer önerisi, ayrılma talebi.
 - Kriz/fırsat olayları: sakatlık dönüşü baskısı, transfer dedikoduları, sürpriz teklifler.
 
-**Aşama 5 — Yaşam dengesi ve gelişim**
+**Aşama 5 — Yaşam dengesi ve gelişim** ✅
 - **Rehabilitasyon ve korku eşiği:** ağır sakatlık sonrası kademeli dönüş (kulübeden giriş, antrenman temposu), ikili mücadelelerde "korkuyu yenme" süreci; eski sakatlık bölgesinin zorlu zemin/aşırı yüklenmede sinyal vermesi (kronik hassasiyet).
 - Sakatlık riskinin yorgunluk, sık maç, stres ve gece hayatına bağlanması (rastgelelik yerine birikimli risk).
 - Kişisel finans: güvenli birikim (faiz), gayrimenkul getirisi, kulüp/işletme yatırımı — kariyer sonrasına hazırlık.

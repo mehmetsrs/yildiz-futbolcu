@@ -114,7 +114,7 @@ export function train(w: World, focus: keyof typeof TRAINING): string {
   if (p.inj) return 'Sakatken antrenman yapamazsın. Dinlenmeyi seç.';
   if (p.fit < 35) return 'Kondisyonun çok düşük. Önce dinlen.';
   const rng = new Rng(w.rng ^ (w.week * 7919));
-  const mult = 1 + lifestyleOf(w).reduce((s, l) => s + l.train, 0);
+  const mult = (1 + lifestyleOf(w).reduce((s, l) => s + l.train, 0)) * (w.life?.rehab ? 0.6 : 1);
   const ageF = p.age <= 21 ? 1.25 : p.age <= 27 ? 1 : p.age <= 31 ? 0.7 : 0.4;
   const gained: string[] = [];
   for (const k of TRAINING[focus].attrs) {

@@ -15,6 +15,7 @@ import { cupWeek, finishCups, setupCups } from './cups';
 import { nationalWeek, setupNational, callUp, windowWeeks, finishTournament } from './national';
 import { seasonAwards } from './awards';
 import { lockerWeek, seasonResetLocker } from './locker';
+import { lifeWeek, lifeAfterMatch, injuryMul, userInjury, preseason, ensureLife } from './life';
 import type { Award } from '../core/types';
 
 export function userFixture(w: World): { fx: Fixture; league: League } | null {
@@ -31,6 +32,8 @@ export const isSeasonOver = (w: World) => w.week > w.maxWeek;
 export function playWeek(w: World, opts: { userMatchPlayed?: boolean } = {}): void {
   const rng = new Rng(w.rng);
   const uf = userFixture(w);
+  const me = userPlayer(w);
+  const appsBefore = me.s.apps;
   // önce milli maçlar ve kupa maçları (kullanıcının canlı oynadıkları zaten işlenmiş olur)
   nationalWeek(w, rng);
   cupWeek(w, rng);
@@ -46,7 +49,14 @@ export function playWeek(w: World, opts: { userMatchPlayed?: boolean } = {}): vo
   weeklyDrama(w, rng, w.week);
   const capNews = updateCaptaincy(w);
   if (capNews) addNews(w, capNews);
+  // hızlı simülasyonda oynanan maçlar: yük, özel yetenek ilerlemesi ve birikimli sakatlık riski
+  if (!opts.userMatchPlayed && me.s.apps > appsBefore && !me.inj) {
+    const n = me.s.apps - appsBefore;
+    for (let i = 0; i < n; i++) lifeAfterMatch(w, 85, 6.5, []);
+    if (rng.chance(0.045 * n * injuryMul(w))) { me.inj = userInjury(w, rng); addNews(w, `Maçta sakatlandın: ${me.inj.name} (${me.inj.weeks} hafta).`); }
+  }
   lockerWeek(w, rng);
+  lifeWeek(w, rng);
   // haftalık güncellemeler
   for (const id in w.players) {
     const p = w.players[id];
@@ -272,5 +282,9 @@ export function endSeason(w: World): SeasonSummary {
   w.rng = rng.s;
   assignSignatures(w);
   seasonResetLocker(w);
+  const life = ensureLife(w);
+  life.load = Math.max(0, life.load - 30);
+  preseason(w, rng);
+  w.rng = rng.s;
   return sum;
 }
