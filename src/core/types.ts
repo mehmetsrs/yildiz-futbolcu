@@ -1,0 +1,170 @@
+export type Pos = 'GK' | 'CB' | 'FB' | 'DM' | 'CM' | 'AM' | 'W' | 'ST';
+export const POSITIONS: Pos[] = ['GK', 'CB', 'FB', 'DM', 'CM', 'AM', 'W', 'ST'];
+export const POS_TR: Record<Pos, string> = {
+  GK: 'Kaleci', CB: 'Stoper', FB: 'Bek', DM: 'Ön Libero', CM: 'Merkez OS', AM: 'On Numara', W: 'Kanat', ST: 'Santrfor',
+};
+
+export const ATTRS = [
+  'pace', 'stamina', 'strength', 'dribbling', 'passing', 'shooting',
+  'heading', 'technique', 'composure', 'defending', 'goalkeeping', 'leadership',
+] as const;
+export type AttrKey = (typeof ATTRS)[number];
+export const A = Object.fromEntries(ATTRS.map((k, i) => [k, i])) as Record<AttrKey, number>;
+export const ATTR_TR: Record<AttrKey, string> = {
+  pace: 'Hız', stamina: 'Dayanıklılık', strength: 'Güç', dribbling: 'Çalım', passing: 'Pas', shooting: 'Şut',
+  heading: 'Kafa', technique: 'Teknik/Falso', composure: 'Soğukkanlılık', defending: 'Savunma', goalkeeping: 'Kalecilik', leadership: 'Liderlik',
+};
+
+export interface Injury { name: string; weeks: number; severe: boolean }
+export interface StatLine { apps: number; goals: number; assists: number; rSum: number; yel: number; red: number }
+export const emptyStats = (): StatLine => ({ apps: 0, goals: 0, assists: 0, rSum: 0, yel: 0, red: 0 });
+
+export interface Player {
+  id: number;
+  fn: string;
+  ln: string;
+  nat: string;
+  age: number;
+  pos: Pos;
+  a: number[]; // ATTRS sırasıyla 1-99
+  pot: number;
+  club: string | null;
+  value: number;
+  wage: number; // haftalık €
+  contract: number; // sözleşme bitiş sezonu (yıl)
+  form: number; // 0-100
+  morale: number; // 0-100
+  fit: number; // 0-100 kondisyon
+  inj: Injury | null;
+  real: boolean;
+  s: StatLine; // bu sezon
+  c: StatLine; // kariyer
+  trophies: string[];
+  user?: boolean;
+}
+
+export interface Club {
+  id: string;
+  name: string;
+  short: string;
+  league: string;
+  country: string;
+  rep: number; // 1-100
+  col: [string, string];
+  budget: number;
+  squad: number[];
+  stadium: string;
+  cap: number; // stadyum kapasitesi
+  staff: ClubStaff;
+  unpaid: number; // ödenmeyen maaş haftası
+  crisis: boolean; // mali kriz
+}
+
+export interface ClubStaff { president: string; coach: string; coachSince: number; security: number; presidentSince: number }
+
+export interface Headline { season: number; week: number; paper: string; title: string; sub: string; tone: 'good' | 'bad' | 'neutral'; aboutUser?: boolean }
+export interface Pundit { name: string; role: string; text: string }
+
+export interface League {
+  id: string;
+  name: string;
+  country: string;
+  flag: string;
+  pyramid: string | null; // 'TR' veya null (tek basamak)
+  tier: number;
+  size: number;
+  promote: number; // direkt çıkan
+  playoff: [number, number] | null; // play-off sıra aralığı (kazanan çıkar)
+  relegate: number;
+  coefRank?: number; // UEFA ülke sıralaması
+  europeSpots?: number;
+}
+
+export interface Fixture { w: number; h: string; a: string; hg: number; ag: number; played: boolean }
+export interface TableRow { club: string; p: number; w: number; d: number; l: number; gf: number; ga: number; pts: number; form: string }
+export interface LeagueState { id: string; fixtures: Fixture[]; table: TableRow[]; rounds: number }
+
+export interface SeasonRecord {
+  season: string;
+  club: string;
+  league: string;
+  apps: number;
+  goals: number;
+  assists: number;
+  avg: number;
+  ovr: number;
+  trophies: string[];
+}
+export interface RetiredRecord { id: number; name: string; nat: string; pos: Pos; retiredAt: number; age: number; lastClub: string; c: StatLine; trophies: string[]; peakOvr: number }
+
+export interface Offer {
+  id: number;
+  club: string;
+  type: 'transfer' | 'loan' | 'renew';
+  wage: number;
+  years: number;
+  fee: number;
+  expires: number; // hafta
+}
+export interface Sponsor { id: string; brand: string; weekly: number; until: number; req: string }
+
+export type VarKind = 'offside' | 'penalty' | 'handball' | 'redCard' | 'gkFoul';
+export interface VarLogItem { minute: number; kind: VarKind; team: 'home' | 'away'; onField: string; final: string; overturned: boolean; ofr: boolean; detail: string }
+
+export interface MatchReport {
+  season: number; week: number; comp: string;
+  home: string; away: string; hg: number; ag: number;
+  userRating: number; userGoals: number; userAssists: number; userShots: number; userOnTarget: number;
+  minutes: number;
+  events: { minute: number; text: string; team?: 'home' | 'away' }[];
+  varLog: VarLogItem[];
+  scorers: { minute: number; name: string; team: 'home' | 'away' }[];
+  pundits: Pundit[];
+  attendance: number;
+  tags: string[];
+}
+
+export interface CareerUser {
+  playerId: number;
+  money: number;
+  fame: number; // 0-100
+  fans: number; // taraftar sevgisi 0-100
+  managerRel: number; // 0-100
+  teamRel: number; // 0-100
+  lifestyle: string[];
+  sponsors: Sponsor[];
+  sponsorOffers: Sponsor[];
+  offers: Offer[];
+  history: SeasonRecord[];
+  lastReport: MatchReport | null;
+  reports: MatchReport[];
+  trainedThisWeek: boolean;
+  xp: number[]; // antrenman ilerlemesi (özellik bazında)
+  news: { week: number; season: number; text: string }[];
+  retired: boolean;
+  loanFrom: string | null;
+  unpaidOwed: number; // kulübün sana borcu (€)
+  skipped: number; // asılan antrenman sayısı (sezon)
+  difficulty: 'kolay' | 'normal' | 'zor';
+}
+
+export interface World {
+  version: number;
+  seed: number;
+  rng: number;
+  season: number; // sezon başlangıç yılı (2026 => 2026-27)
+  week: number; // 1..maxWeek, maxWeek+1 => sezon sonu
+  maxWeek: number;
+  players: Record<number, Player>;
+  clubs: Record<string, Club>;
+  leagues: League[];
+  ls: Record<string, LeagueState>;
+  nextId: number;
+  freeAgents: number[];
+  archive: RetiredRecord[];
+  honours: { season: string; league: string; club: string }[];
+  media: Headline[];
+  user: CareerUser;
+}
+
+export const seasonLabel = (y: number) => `${y}-${String((y + 1) % 100).padStart(2, '0')}`;

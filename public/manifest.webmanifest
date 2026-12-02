@@ -1,0 +1,10 @@
+{
+  "name": "Yıldız Futbolcu 26/27 — Kariyer",
+  "short_name": "Yıldız 26/27",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1a12",
+  "theme_color": "#0f7a3c",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

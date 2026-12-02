@@ -1,0 +1,614 @@
+import { A, type Player, type Pos } from '../core/types';
+import { Rng } from '../core/rng';
+import { clamp } from '../core/util';
+
+/**
+ * POZİSYON (MOMENT) MOTORU — oyuncunun maç içinde kontrol ettiği anlar.
+ * Koordinatlar metre: x 0–68 (saha genişliği), y = kale çizgisinden uzaklık (0 = rakip kale çizgisi).
+ * Kale: x ∈ [30.34, 37.66], yükseklik 2.44 m.
+ */
+export const GOAL_L = 30.34;
+export const GOAL_R = 37.66;
+export const GOAL_H = 2.44;
+export const GOAL_C = 34;
+
+export type MomentKind = 'open' | 'freekick' | 'penalty' | 'header';
+
+export interface Ent {
+  id: number; // -1 kullanıcı
+  x: number; y: number; vx: number; vy: number;
+  side: 'att' | 'def' | 'gk';
+  num: number;
+  name: string;
+  skill: number; // genel
+  speed: number; // m/s
+  stun: number; // geçilmiş/yerde kalma süresi
+  runTo?: { x: number; y: number };
+  jump?: number;
+}
+
+export interface Ball { x: number; y: number; z: number; vx: number; vy: number; vz: number; curve: number; owner: Ent | null; kind: 'shot' | 'pass' | 'cross' | 'header' | null; shooter: Ent | null; t: number }
+
+export type Outcome = 'goal' | 'saved' | 'wide' | 'over' | 'post' | 'blocked' | 'tackled' | 'intercepted' | 'offside' | 'cleared' | 'timeout' | 'foulPenalty' | 'foulFreeKick';
+
+export interface MomentResult {
+  outcome: Outcome;
+  scorer: 'user' | 'mate' | null;
+  scorerMate?: number; // mate player id
+  assist: 'user' | 'mate' | null;
+  assistMate?: number;
+  shots: number;
+  onTarget: number;
+  dribblesWon: number;
+  passes: number;
+  offsideMarginCm?: number; // gol öncesi pasta gözden kaçan ofsayt (VAR)
+  foulSeverity?: number;
+  desc: string;
+}
+
+export interface UserSkills { pace: number; dribbling: number; passing: number; shooting: number; heading: number; technique: number; composure: number; strength: number; stamina: number; form: number; fit: number; morale: number }
+
+export interface MomentState {
+  kind: MomentKind;
+  t: number;
+  user: Ent;
+  mates: Ent[];
+  defs: Ent[];
+  gk: Ent;
+  ball: Ball;
+  sk: UserSkills;
+  gkSkill: number;
+  moveTarget: { x: number; y: number } | null;
+  keyVel: { x: number; y: number };
+  done: MomentResult | null;
+  stats: { shots: number; onTarget: number; dribblesWon: number; passes: number };
+  pendingOffside: number | null; // cm
+  lastPasser: 'user' | 'mate' | null;
+  lastPasserMate?: number;
+  mateHoldT: number;
+  returnRequested: boolean;
+  headerAim: { x: number; z: number };
+  message: string;
+  messageT: number;
+  rng: Rng;
+  keeperDive: number; // -1 sol, 0, 1 sağ (penaltı)
+  timeLimit: number;
+  trail: { x: number; y: number; z: number }[];
+  shake: number;
+}
+
+export function skillsOf(p: Player): UserSkills {
+  const a = p.a;
+  return {
+    pace: a[A.pace], dribbling: a[A.dribbling], passing: a[A.passing], shooting: a[A.shooting], heading: a[A.heading],
+    technique: a[A.technique], composure: a[A.composure], strength: a[A.strength], stamina: a[A.stamina], form: p.form, fit: p.fit, morale: p.morale,
+  };
+}
+
+const ent = (id: number, x: number, y: number, side: Ent['side'], num: number, name: string, skill: number): Ent => ({
+  id, x, y, vx: 0, vy: 0, side, num, name, skill, speed: 5.2 + skill / 100 * 2.6, stun: 0,
+});
+
+export interface MateInfo { id: number; num: number; name: string; ovr: number; pos: Pos }
+export interface DefInfo { num: number; name: string; ovr: number }
+
+/** Kullanıcının pozisyonuna göre senaryo üretir. */
+export function createMoment(kind: MomentKind, pos: Pos, sk: UserSkills, userNum: number, userName: string, mates: MateInfo[], defs: DefInfo[], gk: DefInfo, seed: number): MomentState {
+  const rng = new Rng(seed);
+  const user = ent(-1, 34, 25, 'att', userNum, userName, 0);
+  user.speed = 5 + sk.pace / 100 * 3.6;
+  const st: MomentState = {
+    kind, t: 0, user, mates: [], defs: [], gk: ent(-2, GOAL_C, 1, 'gk', gk.num, gk.name, gk.ovr), sk, gkSkill: gk.ovr,
+    ball: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, curve: 0, owner: user, kind: null, shooter: null, t: 0 },
+    moveTarget: null, keyVel: { x: 0, y: 0 }, done: null, stats: { shots: 0, onTarget: 0, dribblesWon: 0, passes: 0 },
+    pendingOffside: null, lastPasser: null, mateHoldT: 0, returnRequested: false, headerAim: { x: GOAL_C + (rng.chance(0.5) ? -2.6 : 2.6), z: 0.6 },
+    message: '', messageT: 0, rng, keeperDive: 0, timeLimit: 14, trail: [], shake: 0,
+  };
+  const ds = defs.slice(0, 6);
+  if (kind === 'open') {
+    const wide = pos === 'W' || pos === 'FB';
+    user.x = wide ? (rng.chance(0.5) ? rng.range(7, 14) : rng.range(54, 61)) : rng.range(22, 46);
+    user.y = pos === 'ST' ? rng.range(18, 26) : pos === 'CB' || pos === 'DM' ? rng.range(28, 36) : rng.range(22, 32);
+    const nMates = clamp(2 + (pos === 'CM' || pos === 'AM' ? 1 : 0), 2, mates.length);
+    for (let i = 0; i < nMates; i++) {
+      const m = mates[i];
+      const e = ent(m.id, clamp(user.x + rng.range(-20, 20), 8, 60), clamp(user.y - rng.range(2, 12), 7, 40), 'att', m.num, m.name, m.ovr);
+      e.runTo = { x: clamp(e.x + rng.range(-6, 6), 12, 56), y: rng.range(6, 13) };
+      st.mates.push(e);
+    }
+    const nDefs = clamp(3 + Math.round(rng.range(0, 1.6)), 3, ds.length);
+    const lineY = rng.range(10, Math.min(user.y - 4, 17));
+    for (let i = 0; i < nDefs; i++) {
+      const d = ds[i];
+      const presser = i === 0;
+      const x = presser ? clamp(user.x + rng.range(-3, 3), 3, 65) : 14 + (40 / Math.max(1, nDefs - 2)) * (i - 1) + rng.range(-3, 3);
+      const y = presser ? user.y - rng.range(5, 8) : lineY + rng.range(-1.5, 1.5);
+      st.defs.push(ent(100 + i, clamp(x, 3, 65), clamp(y, 3, 40), 'def', d.num, d.name, d.ovr));
+    }
+    st.ball.x = user.x; st.ball.y = user.y - 0.6;
+  } else if (kind === 'freekick') {
+    const dist = rng.range(18, 29);
+    const ang = rng.range(-0.55, 0.55);
+    st.ball.x = GOAL_C + Math.sin(ang) * dist;
+    st.ball.y = Math.cos(ang) * dist;
+    user.x = st.ball.x + rng.range(-1.6, -1); user.y = st.ball.y + 1.6;
+    // baraj: topa 9.15 m
+    const dx = GOAL_C - st.ball.x;
+    const dy = 0 - st.ball.y;
+    const L = Math.hypot(dx, dy);
+    const ux = dx / L;
+    const uy = dy / L;
+    const wallN = dist < 24 ? 5 : 4;
+    const offset = rng.range(-0.5, 0.5) + (st.ball.x < GOAL_C ? 0.6 : -0.6);
+    for (let i = 0; i < wallN; i++) {
+      const s = (i - (wallN - 1) / 2) * 0.62 + offset;
+      const d = ds[i % ds.length];
+      const e = ent(100 + i, st.ball.x + ux * 9.15 - uy * s, st.ball.y + uy * 9.15 + ux * s, 'def', d.num, d.name, d.ovr);
+      e.jump = 0.12 + d.ovr / 800;
+      st.defs.push(e);
+    }
+    st.gk.x = GOAL_C + (st.ball.x < GOAL_C ? 1.2 : -1.2);
+    st.ball.owner = null;
+    st.timeLimit = 20;
+  } else if (kind === 'penalty') {
+    st.ball.x = GOAL_C; st.ball.y = 11; st.ball.owner = null;
+    user.x = GOAL_C - 0.4; user.y = 13.2;
+    st.gk.x = GOAL_C; st.gk.y = 0.2;
+    st.keeperDive = rng.pick([-1, -1, 0, 1, 1]);
+    st.timeLimit = 20;
+  } else {
+    // header: kanattan orta
+    const fromLeft = rng.chance(0.5);
+    const crossX = fromLeft ? rng.range(2, 8) : rng.range(60, 66);
+    const crossY = rng.range(5, 18);
+    const tx = rng.range(28, 40);
+    const ty = rng.range(5.5, 11);
+    user.x = tx + rng.range(-5, 5); user.y = ty + rng.range(3, 7);
+    const flight = rng.range(1.25, 1.6);
+    st.ball = { x: crossX, y: crossY, z: 0.4, vx: (tx - crossX) / flight, vy: (ty - crossY) / flight, vz: (1.9 - 0.4 + 0.5 * 9.81 * flight * flight) / flight, curve: 0, owner: null, kind: 'cross', shooter: null, t: 0 };
+    for (let i = 0; i < Math.min(3, ds.length); i++) {
+      const d = ds[i];
+      const e = ent(100 + i, i === 0 ? tx + rng.range(-2.5, 2.5) : rng.range(26, 42), i === 0 ? ty - rng.range(0.5, 2.5) : rng.range(3, 12), 'def', d.num, d.name, d.ovr);
+      if (i === 0) e.runTo = { x: tx, y: ty };
+      st.defs.push(e);
+    }
+    const m = mates[0];
+    if (m) st.mates.push(ent(m.id, crossX, crossY + 1.2, 'att', m.num, m.name, m.ovr));
+    st.timeLimit = 6;
+  }
+  return st;
+}
+
+/** Ofsayt çizgisi: sondan ikinci savunmacının (kaleci dahil) y değeri. */
+export function offsideLineY(st: MomentState): number {
+  const ys = [...st.defs.map((d) => d.y), st.gk.y].sort((a, b) => a - b);
+  return ys[1] ?? ys[0];
+}
+
+const say = (st: MomentState, m: string) => { st.message = m; st.messageT = 1.6; };
+
+function end(st: MomentState, outcome: Outcome, desc: string, extra: Partial<MomentResult> = {}): void {
+  if (st.done) return;
+  st.done = { outcome, scorer: null, assist: null, desc, ...st.stats, ...extra };
+  say(st, desc);
+}
+
+// ------------------------------------------------------------------ AKSİYONLAR
+export interface ShotInput { dirX: number; dirY: number; power: number; curve: number; chip: boolean }
+
+/** Kullanıcı şutu: yön (dünya koordinatı), güç 0–1, falso −1..1, aşırtma. */
+export function userShoot(st: MomentState, inp: ShotInput): boolean {
+  const b = st.ball;
+  const near = Math.hypot(b.x - st.user.x, b.y - st.user.y) < (st.kind === 'open' ? 2.2 : 3.2);
+  if (st.done || b.kind === 'shot' || !near || (b.owner && b.owner !== st.user)) return false;
+  if (st.kind === 'header') return false;
+  const sk = st.sk;
+  const skill = (sk.shooting * 0.6 + sk.composure * 0.25 + sk.technique * 0.15) / 100;
+  const formMul = 0.85 + sk.form / 330 + sk.morale / 1000;
+  const press = st.defs.reduce((m, d) => Math.min(m, Math.hypot(d.x - st.user.x, d.y - st.user.y)), 99);
+  const pressure = press < 1.5 ? 1 : press < 3 ? 0.5 : 0;
+  const fatigue = clamp((60 - sk.fit) / 60, 0, 1);
+  const sd = (0.012 + (1 - skill * formMul) * 0.085 + pressure * 0.03 + fatigue * 0.03) * (0.6 + inp.power * 0.6) * (st.kind === 'penalty' ? 0.7 : 1);
+  const ang = Math.atan2(inp.dirY, inp.dirX) + st.rng.normal(0, sd);
+  const pw = clamp(inp.power, 0.12, 1);
+  let speed = (13 + pw * 21) * (0.78 + sk.shooting / 450);
+  let vz = 1.2 + pw * 4.6 + st.rng.normal(0, 0.7 + (1 - skill) * 1.2) * pw;
+  if (inp.chip) { speed *= 0.55; vz = 6 + pw * 2.8; }
+  if (st.kind === 'penalty') vz = clamp(vz * 0.55, 0.2, 4.2);
+  if (st.kind === 'freekick' && !inp.chip) vz = 5.6 + pw * 2.6 + st.rng.normal(0, 0.5 + (1 - skill));
+  b.owner = null;
+  b.kind = 'shot';
+  b.shooter = st.user;
+  b.vx = Math.cos(ang) * speed;
+  b.vy = Math.sin(ang) * speed;
+  b.vz = vz;
+  b.curve = clamp(inp.curve, -1, 1) * (3 + sk.technique / 100 * 9);
+  b.t = 0;
+  st.stats.shots++;
+  st.trail = [];
+  st.lastPasser = st.lastPasser === 'user' ? null : st.lastPasser;
+  if (st.kind === 'penalty') st.gk.vx = st.keeperDive * (3.8 + st.gkSkill / 60);
+  return true;
+}
+
+function shootFrom(st: MomentState, shooter: Ent, skill: number): void {
+  const b = st.ball;
+  const corner = st.gk.x > GOAL_C ? GOAL_L + 0.7 : GOAL_R - 0.7;
+  const ang = Math.atan2(0 - b.y, corner - b.x) + st.rng.normal(0, 0.03 + (1 - skill / 100) * 0.09);
+  const speed = 18 + skill / 100 * 10;
+  b.owner = null; b.kind = 'shot'; b.shooter = shooter;
+  b.vx = Math.cos(ang) * speed; b.vy = Math.sin(ang) * speed; b.vz = 1 + st.rng.range(0, 3.2); b.curve = st.rng.range(-3, 3); b.t = 0;
+  st.trail = [];
+}
+
+/** Takım arkadaşına pas (dokun/tıkla veya 1-2-3 tuşu). */
+export function userPass(st: MomentState, mateIdx: number): boolean {
+  const m = st.mates[mateIdx];
+  const b = st.ball;
+  if (!m || st.done || b.owner !== st.user) return false;
+  // ofsayt kontrolü (pas anı)
+  const line = offsideLineY(st);
+  if (m.y < line - 0.05 && m.y < b.y) {
+    const cm = Math.round((line - m.y) * 100);
+    const flagged = cm > 35 ? st.rng.chance(0.9) : st.rng.chance(0.25);
+    if (flagged) { end(st, 'offside', `Yan hakem bayrağı kaldırdı: ${m.name} ofsaytta.`); return true; }
+    st.pendingOffside = cm;
+  } else st.pendingOffside = null;
+  launchPass(st, st.user, m, st.sk.passing);
+  st.stats.passes++;
+  st.lastPasser = 'user';
+  return true;
+}
+
+function launchPass(st: MomentState, from: Ent, to: Ent, passing: number): void {
+  const b = st.ball;
+  const lead = 0.5;
+  const tx = to.x + to.vx * lead;
+  const ty = to.y + to.vy * lead;
+  const dist = Math.hypot(tx - b.x, ty - b.y);
+  const speed = clamp(10 + dist * 0.55, 11, 24);
+  const err = st.rng.normal(0, 0.02 + (1 - passing / 100) * 0.07);
+  const ang = Math.atan2(ty - b.y, tx - b.x) + err;
+  const blocked = st.defs.some((d) => segDist(d.x, d.y, b.x, b.y, tx, ty) < 1.1);
+  b.owner = null; b.kind = 'pass'; b.shooter = from;
+  b.vx = Math.cos(ang) * speed; b.vy = Math.sin(ang) * speed;
+  b.vz = blocked && dist > 10 ? 5.5 : 0.3;
+  b.curve = 0; b.t = 0;
+}
+
+export function requestReturn(st: MomentState): void {
+  if (st.ball.owner && st.ball.owner !== st.user && st.ball.owner.side === 'att') { st.returnRequested = true; say(st, 'Pas iste!'); }
+}
+
+export function setMoveTarget(st: MomentState, x: number, y: number): void {
+  if (st.kind === 'penalty' || st.kind === 'freekick') return;
+  st.moveTarget = { x: clamp(x, 0.5, 67.5), y: clamp(y, 0.5, 46) };
+}
+
+export function setHeaderAim(st: MomentState, x: number, z: number): void {
+  st.headerAim = { x: clamp(x, 26, 42), z: clamp(z, 0, 3) };
+}
+
+// ------------------------------------------------------------------ SİMÜLASYON
+function segDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const L = dx * dx + dy * dy || 1;
+  const t = clamp(((px - ax) * dx + (py - ay) * dy) / L, 0, 1);
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function moveToward(e: Ent, tx: number, ty: number, speed: number, dt: number): void {
+  const dx = tx - e.x;
+  const dy = ty - e.y;
+  const d = Math.hypot(dx, dy);
+  if (d < 0.05) { e.vx = 0; e.vy = 0; return; }
+  const s = Math.min(speed, d / dt);
+  e.vx = (dx / d) * s;
+  e.vy = (dy / d) * s;
+  e.x += e.vx * dt;
+  e.y += e.vy * dt;
+}
+
+export function step(st: MomentState, dt: number): void {
+  if (st.done && st.ball.kind !== 'shot') { st.t += dt; st.messageT -= dt; return; }
+  st.t += dt;
+  st.messageT -= dt;
+  st.shake = Math.max(0, st.shake - dt * 3);
+  const b = st.ball;
+  const u = st.user;
+  // --- kullanıcı hareketi
+  const fatigue = 0.75 + st.sk.fit / 400;
+  const uSpeed = u.speed * fatigue * (b.owner === u ? 0.86 : 1);
+  if (st.kind === 'open' || st.kind === 'header') {
+    if (st.keyVel.x || st.keyVel.y) {
+      const L = Math.hypot(st.keyVel.x, st.keyVel.y);
+      u.vx = (st.keyVel.x / L) * uSpeed; u.vy = (st.keyVel.y / L) * uSpeed;
+      u.x = clamp(u.x + u.vx * dt, 0.5, 67.5); u.y = clamp(u.y + u.vy * dt, 0.5, 46);
+      st.moveTarget = null;
+    } else if (st.moveTarget) {
+      moveToward(u, st.moveTarget.x, st.moveTarget.y, uSpeed, dt);
+      if (Math.hypot(st.moveTarget.x - u.x, st.moveTarget.y - u.y) < 0.2) st.moveTarget = null;
+    } else { u.vx *= 0.8; u.vy *= 0.8; }
+  }
+  if (b.owner) {
+    const o = b.owner;
+    const hx = o.vx || o.vy ? o.vx / Math.hypot(o.vx, o.vy) : 0;
+    const hy = o.vx || o.vy ? o.vy / Math.hypot(o.vx, o.vy) : -1;
+    b.x = o.x + hx * 0.7; b.y = o.y + hy * 0.7; b.z = 0;
+  }
+  // --- takım arkadaşları koşu
+  for (const m of st.mates) {
+    if (b.owner === m) {
+      st.mateHoldT += dt;
+      moveToward(m, m.x + (GOAL_C - m.x) * 0.3, Math.max(5, m.y - 3), m.speed * 0.6, dt);
+      if (st.returnRequested && st.mateHoldT > 0.35) {
+        launchPass(st, m, u, m.skill);
+        st.lastPasser = 'mate'; st.lastPasserMate = m.id; st.returnRequested = false; st.pendingOffside = null;
+      } else if (st.mateHoldT > 1.6) {
+        shootFrom(st, m, m.skill);
+      }
+    } else if (m.runTo) moveToward(m, m.runTo.x, m.runTo.y, m.speed * 0.75, dt);
+  }
+  // --- savunma
+  const carrier = b.owner;
+  for (let i = 0; i < st.defs.length; i++) {
+    const d = st.defs[i];
+    if (st.kind === 'freekick' || st.kind === 'penalty') {
+      if (b.kind === 'shot' && d.jump) d.jump = Math.max(0, d.jump - dt * 0.6);
+      continue;
+    }
+    if (d.stun > 0) { d.stun -= dt; continue; }
+    if (st.kind === 'header') {
+      if (d.runTo && b.kind === 'cross') moveToward(d, b.x + b.vx * 0.25, b.y + b.vy * 0.25, d.speed * 0.8, dt);
+      continue;
+    }
+    if (carrier && (i === 0 || (i === 1 && st.t > 3))) {
+      const lead = carrier === u ? 0.25 : 0.1;
+      moveToward(d, carrier.x + carrier.vx * lead, carrier.y + carrier.vy * lead + 0.4, d.speed * (i === 0 ? 0.92 : 0.7), dt);
+      const dist = Math.hypot(d.x - carrier.x, d.y - carrier.y);
+      if (dist < 1.15 && carrier === u) tackle(st, d);
+      else if (dist < 1.1 && carrier !== u && st.rng.chance(dt * 1.2)) { end(st, 'tackled', `${d.name} topu takım arkadaşından kaptı.`); return; }
+    } else {
+      // markaj: en yakın hücumcuyla kale arası
+      const targets = [u, ...st.mates];
+      let best = targets[0];
+      let bd = 1e9;
+      for (const t of targets) { const dd = Math.hypot(t.x - d.x, t.y - d.y); if (dd < bd) { bd = dd; best = t; } }
+      moveToward(d, best.x + (GOAL_C - best.x) * 0.15, Math.max(2, best.y - 1.6), d.speed * 0.6, dt);
+    }
+  }
+  // --- kaleci
+  const gk = st.gk;
+  if (b.kind !== 'shot') {
+    if (st.kind !== 'penalty') {
+      const ang = Math.atan2(b.x - GOAL_C, Math.max(1, b.y));
+      const out = clamp(b.y * 0.09, 0.8, 3.2);
+      moveToward(gk, GOAL_C + Math.sin(ang) * out * 1.6, Math.cos(ang) * out, 4, dt);
+    }
+  } else {
+    keeperReact(st, dt);
+  }
+  // --- top uçuşu
+  if (!b.owner) flight(st, dt);
+  // --- süre / bekleme
+  if (!st.done && st.kind === 'open' && st.t > st.timeLimit && b.owner === u) end(st, 'timeout', 'Çok bekledin, top rakibe geçti.');
+}
+
+function tackle(st: MomentState, d: Ent): void {
+  const sk = st.sk;
+  const u = st.user;
+  const moving = Math.hypot(u.vx, u.vy) > 2;
+  const pWin = clamp(0.34 + (d.skill - sk.dribbling) / 110 - (moving ? 0.06 : -0.08) + (sk.strength - 60) / -400, 0.08, 0.85);
+  const r = st.rng.next();
+  if (r < pWin) {
+    const foul = st.rng.chance(0.16 + (60 - d.skill) / 300);
+    if (foul && u.y < 16.5 && Math.abs(u.x - GOAL_C) < 20.16) {
+      end(st, 'foulPenalty', `${d.name} ceza sahasında seni düşürdü!`, { foulSeverity: st.rng.range(0.25, 0.95) });
+    } else if (foul && u.y < 32) {
+      end(st, 'foulFreeKick', `${d.name} faul yaptı — tehlikeli bölgede serbest vuruş!`);
+    } else end(st, 'tackled', `${d.name} topu kaptı.`);
+  } else {
+    d.stun = 1.3;
+    d.vx = 0; d.vy = 0;
+    st.stats.dribblesWon++;
+    st.shake = 0.3;
+    say(st, `${d.name} çalımla geçildi!`);
+  }
+}
+
+function keeperReact(st: MomentState, dt: number): void {
+  const b = st.ball;
+  const gk = st.gk;
+  const react = st.kind === 'penalty' ? 0.04 : 0.36 - st.gkSkill / 1000;
+  if (b.t < react) return;
+  if (st.kind === 'penalty') {
+    gk.x = clamp(gk.x + gk.vx * dt, GOAL_L - 0.5, GOAL_R + 0.5);
+    return;
+  }
+  if (b.vy >= 0) return;
+  const tHit = b.y / -b.vy;
+  const px = b.x + b.vx * tHit;
+  const target = clamp(px, GOAL_L - 0.6, GOAL_R + 0.6);
+  const sp = 2.4 + st.gkSkill / 100 * 3;
+  moveToward(gk, target, clamp(gk.y, 0.2, 1.5), sp, dt);
+}
+
+function flight(st: MomentState, dt: number): void {
+  const b = st.ball;
+  const sp = Math.hypot(b.vx, b.vy);
+  // falso (Magnus): hıza dik ivme
+  if (b.curve && sp > 1) {
+    const nx = -b.vy / sp;
+    const ny = b.vx / sp;
+    const k = b.curve * Math.exp(-b.t * 1.1) * dt;
+    b.vx += nx * k; b.vy += ny * k;
+  }
+  b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+  const dip = b.kind === 'shot' && st.kind === 'freekick' && b.t > 0.32 ? 1 + st.sk.technique / 100 * 1.1 : 1;
+  b.vz -= 9.81 * dip * dt;
+  b.t += dt;
+  if (b.z <= 0) {
+    b.z = 0;
+    if (b.vz < -2) b.vz = -b.vz * 0.45; else b.vz = 0;
+    b.vx *= 0.97; b.vy *= 0.97;
+  }
+  const drag = b.z > 0 ? 0.997 : 0.993;
+  b.vx *= Math.pow(drag, dt * 60); b.vy *= Math.pow(drag, dt * 60);
+  if (st.trail.length > 40) st.trail.shift();
+  st.trail.push({ x: b.x, y: b.y, z: b.z });
+  if (b.kind === 'cross') return crossLogic(st);
+  if (b.kind === 'pass') return passLogic(st);
+  if (b.kind === 'shot' || b.kind === 'header') return shotLogic(st);
+}
+
+function passLogic(st: MomentState): void {
+  const b = st.ball;
+  if (st.done) return;
+  for (const d of st.defs) {
+    if (d.stun > 0 || b.z > 2.3) continue;
+    if (Math.hypot(d.x - b.x, d.y - b.y) < 0.9 + d.skill / 250) {
+      const p = 0.03 + d.skill / 2500;
+      if (st.rng.chance(p * 6)) { end(st, 'intercepted', `${d.name} pası kesti.`); b.vx = b.vy = 0; return; }
+    }
+  }
+  const receivers = [st.user, ...st.mates].filter((e) => e !== b.shooter);
+  for (const r of receivers) {
+    if (Math.hypot(r.x - b.x, r.y - b.y) < 1.3 && b.z < 1.6) {
+      b.owner = r; b.kind = null; b.vx = b.vy = b.vz = 0;
+      st.mateHoldT = 0;
+      if (r === st.user) {
+        say(st, 'Top sende!');
+        if (st.pendingOffside == null && b.shooter && b.shooter !== st.user) {
+          const line = offsideLineY(st);
+          if (st.user.y < line - 0.05) st.pendingOffside = Math.round((line - st.user.y) * 100);
+        }
+        st.timeLimit = st.t + 8;
+      } else say(st, `${r.name} topu aldı — "Pas iste" ile verkaç yap!`);
+      return;
+    }
+  }
+  if (Math.hypot(b.vx, b.vy) < 1.2 || b.y < -1 || b.x < -1 || b.x > 69) end(st, 'intercepted', 'Pas isabetsiz, top dışarıda / rakipte.');
+}
+
+function crossLogic(st: MomentState): void {
+  const b = st.ball;
+  const u = st.user;
+  const reach = 0.9 + st.sk.heading / 100 * 0.9;
+  const du = Math.hypot(u.x - b.x, u.y - b.y);
+  if (b.z > 1.0 && b.z < 1.6 + st.sk.heading / 100 + 0.5 && du < reach) {
+    // savunmacı da yakınsa ikili mücadele
+    const d = st.defs[0];
+    const dd = d ? Math.hypot(d.x - b.x, d.y - b.y) : 99;
+    if (d && dd < du && st.rng.chance(0.35 + (d.skill - (st.sk.heading + st.sk.strength) / 2) / 100)) {
+      end(st, 'cleared', `${d.name} kafayla uzaklaştırdı.`);
+      return;
+    }
+    const aim = st.headerAim;
+    const skill = st.sk.heading / 100;
+    const ang = Math.atan2(0 - b.y, aim.x - b.x) + st.rng.normal(0, 0.04 + (1 - skill) * 0.12);
+    const speed = 9 + skill * 9;
+    b.kind = 'header'; b.shooter = u; b.t = 0;
+    b.vx = Math.cos(ang) * speed; b.vy = Math.sin(ang) * speed;
+    b.vz = (aim.z - b.z) * 1.3 + st.rng.normal(0, 1 - skill) + 0.5;
+    st.stats.shots++;
+    st.trail = [];
+    say(st, 'KAFA!');
+    return;
+  }
+  if (b.z <= 0.05 || b.y < 0 || b.t > 3) end(st, 'cleared', 'Orta kimseye ulaşmadı, savunma uzaklaştırdı.');
+}
+
+function shotLogic(st: MomentState): void {
+  const b = st.ball;
+  const userShot = b.shooter === st.user;
+  const finish = (o: Outcome, desc: string, extra: Partial<MomentResult> = {}) => {
+    if (st.done) return;
+    const goal = o === 'goal';
+    const scorer = goal ? (userShot ? 'user' : 'mate') : null;
+    const assist = goal ? (userShot ? (st.lastPasser === 'mate' ? 'mate' : null) : st.lastPasser === 'user' ? 'user' : null) : null;
+    end(st, o, desc, {
+      scorer, assist,
+      scorerMate: goal && !userShot ? b.shooter?.id : undefined,
+      assistMate: assist === 'mate' ? st.lastPasserMate : undefined,
+      offsideMarginCm: goal && st.pendingOffside != null ? st.pendingOffside : undefined,
+      ...extra,
+    });
+    if (goal) st.shake = 1;
+  };
+  // baraj / savunmacı bloğu
+  for (const d of st.defs) {
+    const top = 1.85 + (d.jump ?? 0);
+    if (b.z < top && Math.hypot(d.x - b.x, d.y - b.y) < 0.45 && b.t > 0.05) {
+      if (st.rng.chance(st.kind === 'freekick' ? 0.92 : 0.7)) {
+        b.vx *= -0.3; b.vy *= -0.3; b.vz = 2;
+        finish('blocked', `${d.name} şutu blokladı!`);
+        return;
+      }
+    }
+  }
+  // kaleci kurtarışı
+  const gk = st.gk;
+  const reach = 0.75 + st.gkSkill / 100 * 1.2;
+  const dxy = Math.hypot(gk.x - b.x, gk.y - b.y);
+  const tHit = b.vy < 0 ? b.y / -b.vy : 9;
+  const hx = b.x + b.vx * tHit;
+  const hz = b.z + b.vz * tHit - 4.9 * tHit * tHit;
+  const onFrame = hx > GOAL_L - 0.25 && hx < GOAL_R + 0.25 && hz < GOAL_H + 0.25;
+  if (onFrame && b.y < 3 && dxy < reach && b.z < 2.6) {
+    const speed = Math.hypot(b.vx, b.vy, b.vz);
+    const pSave = clamp(0.42 + st.gkSkill / 200 - speed / 60 - (dxy / reach) * 0.35 + (st.kind === 'penalty' ? -0.1 : 0) + (b.kind === 'header' ? 0.12 : 0), 0.04, 0.95);
+    if (st.rng.chance(pSave)) {
+      if (b.y > 0 && b.x > GOAL_L && b.x < GOAL_R) st.stats.onTarget += userShot ? 1 : 0;
+      b.vx *= -0.25; b.vy = Math.abs(b.vy) * 0.3; b.vz = 1.5;
+      finish('saved', `${gk.name} gole izin vermiyor! Harika kurtarış.`);
+      return;
+    }
+  }
+  if (b.y <= 0) {
+    const inX = b.x > GOAL_L && b.x < GOAL_R;
+    const postHit = (Math.abs(b.x - GOAL_L) < 0.13 || Math.abs(b.x - GOAL_R) < 0.13) && b.z < GOAL_H;
+    const barHit = inX && Math.abs(b.z - GOAL_H) < 0.12;
+    if (postHit || barHit) {
+      b.vy = Math.abs(b.vy) * 0.5; b.vx *= 0.6;
+      finish('post', barHit ? 'Üst direk! İnanılmaz.' : 'Direkten döndü!');
+      return;
+    }
+    if (inX && b.z < GOAL_H) {
+      if (userShot) st.stats.onTarget++;
+      b.vx *= 0.15; b.vy = -0.5; b.vz = 0;
+      finish('goal', userShot ? 'GOOOL! Ağları havalandırdın!' : `GOL! ${b.shooter?.name} attı!`);
+      return;
+    }
+    finish(b.z >= GOAL_H ? 'over' : 'wide', b.z >= GOAL_H ? 'Top üstten auta gitti.' : 'Top direğin yanından dışarı.');
+    return;
+  }
+  if (Math.hypot(b.vx, b.vy) < 1.5 && b.z < 0.1) {
+    if (b.x > GOAL_L - 3 && b.x < GOAL_R + 3 && b.y < 12) finish('saved', `${gk.name} topu kontrol etti.`);
+    else finish('wide', 'Şut çok zayıf/isabetsiz kaldı.');
+  }
+}
+
+/** Kullanıcı yoksa (YZ) anı hızlıca sonuçlandırma — test ve otomatik oynatma için. */
+export function autoPlay(st: MomentState, maxT = 12): MomentResult {
+  const dt = 1 / 60;
+  let shot = false;
+  while (!st.done && st.t < maxT + st.timeLimit) {
+    if (st.kind === 'header' && st.ball.kind === 'cross') {
+      const b = st.ball;
+      const tLand = (b.vz + Math.sqrt(Math.max(0, b.vz * b.vz + 2 * 9.81 * (b.z - 1.7)))) / 9.81;
+      setMoveTarget(st, b.x + b.vx * tLand, b.y + b.vy * tLand);
+    } else if (!shot && (st.ball.owner === st.user || (st.kind !== 'open' && st.kind !== 'header'))) {
+      if (st.kind === 'open' && st.user.y > 17) setMoveTarget(st, GOAL_C, 12);
+      else {
+        const tx = GOAL_C + (st.rng.chance(0.5) ? -2.6 : 2.6);
+        shot = userShoot(st, { dirX: tx - st.ball.x, dirY: -st.ball.y, power: 0.7, curve: 0, chip: false });
+      }
+    }
+    step(st, dt);
+  }
+  // uçuştaki top bitene kadar
+  let guard = 0;
+  while (!st.done && guard++ < 600) step(st, dt);
+  return st.done ?? { outcome: 'timeout', scorer: null, assist: null, desc: 'Zaman doldu', ...st.stats };
+}

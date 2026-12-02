@@ -1,0 +1,140 @@
+# Yıldız Futbolcu 26/27 — Çevrimdışı Futbol Kariyer Oyunu
+
+Klasik "tek oyunculu yıldız kariyeri" türünden ilham alan, **2026–27** verileriyle, **tamamen internetsiz** çalışan,
+telefon + tablet + masaüstü uyumlu futbol kariyer ve maç içi kontrol oyunu. (Orijinal isim/tasarım; herhangi bir
+mevcut oyunun kopyası değildir.)
+
+```bash
+npm install        # yalnızca geliştirme araçları (çalışma zamanı bağımlılığı YOK)
+npm run dev        # geliştirme sunucusu
+npm test           # 18 birim/entegrasyon testi (motor, maç, VAR, kayıt, denge)
+npm run build      # dist/ — statik, çevrimdışı PWA (Service Worker dahil)
+```
+
+## 1. Teknoloji ve çevrimdışı mimari kararı
+
+| Karar | Gerekçe |
+|---|---|
+| **TypeScript + Vite**, çalışma zamanında **sıfır bağımlılık** (React yok) | Küçük paket (~68 KB gzip), hızlı açılış, eski telefonlarda bile akıcı; kırılacak 3. parti kod yok. |
+| **HTML5 Canvas** (maç), **DOM + CSS Grid** (menüler) | Canvas 60 FPS fizik/efekt için; menüler erişilebilir ve duyarlı. |
+| **IndexedDB (birincil) + localStorage (yedek)** | Dünya ~3.6 MB; IndexedDB büyük veri için, localStorage IndexedDB yoksa devreye girer. |
+| **PWA Service Worker** (derlemede otomatik üretilir) | İlk açılıştan sonra %100 internetsiz. `base: './'` ile **Capacitor / Electron** paketlemeye hazır. |
+| **Deterministik RNG** (durumu kayda yazılır) | Aynı tohum = aynı dünya; test edilebilir simülasyon. |
+
+## 2. Klasör yapısı
+
+```
+src/
+  core/      rng.ts (kayıtlı RNG) · types.ts (tüm veri şeması) · util.ts
+  data/      leagues.ts · clubsTurkey.ts · clubsEurope.ts · names.ts · stadiums.ts · schema.ts (derbiler)
+  engine/    worldGen · ratings · playerGen · fixtures · quickSim · season · aging · transfers
+             career (antrenman, mağaza, etkinlik, sponsor, teklif) · drama (başkan/hoca/isyan/medya)
+             atmosphere (önem, seyirci, koreografi, meşale) · var (VAR karar motoru)
+  match/     moment.ts (pozisyon fiziği) · liveMatch.ts (dakika dakika maç) · render.ts (canvas)
+  storage/   saves.ts (5 slot + yedek + dosyaya aktar/içe al)
+  ui/        app.ts · dom.ts · screens/ (menu, newCareer, hub, match, seasonEnd)
+tests/       engine · moment · live · storage · balance
+```
+
+## 3. Ligler ve veri şeması
+
+- **Türkiye piramidi (5 basamak):** Süper Lig (18) → 1. Lig (20) → 2. Lig Beyaz/Kırmızı (2×18) → 3. Lig (4×16) →
+  Bölgesel Amatör Lig (2×16, kurgusal yerel kulüpler — en alttan başlama).
+  Terfi/düşme: 3↓/2+PO↑ · 4↓/grup başı 1+PO↑ · grup başı 2↓/2↑ · BAL'dan 8↑. Grup dağılımı otomatik dengelenir.
+- **Avrupa ilk 10:** İngiltere, İtalya, İspanya, Almanya, Fransa, Hollanda, Portekiz, Belçika, Çekya + Türkiye.
+- **Oyuncu satırı:** `"Ad Soyad|POZ|DoğumYılı|Ülke|OVR"` — kadro 24'e prosedürel oyuncularla tamamlanır.
+  Yeni kulüp/oyuncu eklemek için ilgili `data/*.ts` dizisine satır eklemek yeterli.
+- ⚠️ Kadrolar ve alt lig grupları **2026 yazı itibarıyla bilinen en iyi tahmindir**; yaz transferleri sonrası
+  `data/` dosyalarından güncellenmelidir. Başkan/hoca isimleri bilerek **kurgusaldır** (gerçek kişiler hakkında
+  uydurma kriz haberi üretmemek için).
+
+## 4. Yaşlanma motoru (`engine/aging.ts`)
+Her sezon sonunda **kullanıcı dahil herkes 1 yaş büyür**. Özellikler 4 gruba ayrılır (fizik / teknik / bitiricilik / zihinsel):
+17–21 hızlı gelişim · 22–27 zirve · 28–31 tecrübe↑ hız↓ · 32+ hız/dayanıklılık belirgin düşüş, liderlik ve bitiricilik dirençli.
+Gelişim potansiyel farkı ve oynama süresiyle ölçeklenir. Emeklilik olasılığı yaş, güç, kulüpsüzlük, ağır sakatlık ve forma
+göre hesaplanır; emekli oyuncu kariyer istatistikleriyle arşive yazılır. Her kulübe her sezon 1–3 altyapı oyuncusu
+katılır (%4 "harika çocuk").
+
+## 5. VAR sistemi (`engine/var.ts`)
+Olay → AVAR kontrolü → gerekirse saha kenarı monitörü (OFR) → karar.
+Ofsayt (kalibre çizgi, cm cinsinden) · penaltı/temas şiddeti eşikleri · elle oynama (kol pozisyonu + mesafe) ·
+kırmızı kart yükseltme/düşürme · gole kaleciye faul. Kararlar skora, kartlara, oyuncu puanına ve istatistiklere işlenir;
+ekranda kamera açısı + donmuş kare + ofsayt çizgileri + monitör + karar sekansı oynar; maç sonu raporunda ve TV
+yorumcularında (eski hakem yorumcu) özetlenir.
+
+## 6. Bu sürümde çalışan özellikler
+- Maç içi kontrol: şut (sürükle: uzunluk = güç, kavis = falso), aşırtma, pas, verkaç ("pas iste"), çalım/koşu,
+  kafa vuruşu, serbest vuruş (baraj), penaltı; klavye + fare + dokunmatik.
+- Kondisyon/form/moral/hoca güveni/takım uyumu/taraftar/şöhret saha performansını ve kadroya girmeyi etkiler.
+- Tribünler: gerçek stadyum profilleri (koltuk renk/deseni, çatı, kat, pist), doluluk (boş koltuklar görünür),
+  maç önemine göre seyirci, koreografiler, meşale + duman, sahaya giren taraftar ve güvenlik kovalamacası.
+- Kulüp dramı: hoca kovulmaları, başkan değişimi, mali kriz, ödenmeyen maaş, oyuncu isyanı, sözleşme feshi,
+  antrenmanı asma (ceza riski), gazete manşetleri, TV yorumcuları.
+- Mağaza (mülk, araba, tekne/yat, helikopter/jet, lüks, kişisel ekip; kira geliri) ve şöhret kazandıran etkinlikler;
+  sponsorluk teklifleri.
+- Transfer/kiralık/sözleşme yenileme teklifleri, YZ transferleri, sezon sonu raporu, emeklilik ve kariyer özeti.
+- 5 kariyer slotu, otomatik kayıt, yedek kopya, JSON dosyasına aktar/içe al.
+
+## 7. Yol haritası (sonraki aşamalar)
+
+**Aşama 2 — Maç derinliği ve saha koşulları**
+- Hava/zemin: yağmurda hızlanan ve kayan top, ağır zeminde ek yorgunluk, rüzgârın uzun top ve falsoya etkisi, gece/gündüz ışığı, kış zemini.
+- Hakem profilleri (kartçı, avantajcı, penaltıya cesur, derbide zorlanan), sarı kart birikimi ve ceza, itiraz kartı, hakem/federasyon açıklamaları.
+- xG ve detaylı maç istatistikleri, kaleci kariyeri, savunma anları (müdahale/pozisyon alma).
+- Kaptanlık ve duran top yetkisi (penaltı/frikik/korner sırası saygınlığa bağlı).
+- **Akış (flow) ve baskı:** üst üste başarılı çalım/kilit pas/gol ile "akışa girme" (isabet ve karar bonusu); kaçan net fırsat veya top kayıplarında gerginlik (titreyen nişan, düşen soğukkanlılık).
+- Tribün sesi/ritmi: son 10 dakikada skora göre artan uğultu, kritik korner/penaltıda yükselen gerilim (Web Audio ile çevrimdışı ses sentezi).
+- **Saha kenarı taktik iletişimi:** öndeyken vakit eritme/kontra, gerideyken yüksek pres ve kanat/ceza sahası yüklenmesi; oyuncunun maç içinde geçici olarak başka bir role kayması.
+- **Oyuncu stili ve imza hareketler:** her oyuncuya (kullanıcı dahil) bir imza (uzak direğe plase, son dakika kafası, soğukkanlı penaltı, uzun pasla asist); imza pozisyonlarında bonus ve özel anlatım.
+
+**Aşama 3 — Kupalar, Avrupa ve milli takım**
+- Türkiye Kupası ve kura çekimi; Şampiyonlar Ligi/Avrupa Ligi/Konferans Ligi (lig sıralamasından katılım), özel Avrupa gecesi ekranları.
+- Milli takım daveti (form + güç + şöhret), eleme maçları, büyük turnuva kadrosu.
+- Bireysel ödüller (Gol Kralı, Yılın Oyuncusu, Altın Top) ve ödül vitrini.
+- Tek maç eleme sürprizleri: alt lig takımlarının dev avcılığı, uzatmalar, **penaltı atışları** (oynanabilir).
+
+**Aşama 4 — Soyunma odası ve medya**
+- Kadro içi güç dengesi: veteranlar, genç grup, yerli/yabancı blokları, soyunma odası liderlerinin hocaya/oyuncuya desteği veya tepkisi.
+- Takım arkadaşı ilişki ağı (sevilen arkadaşın gönderilmesi, verilen sözler, yedek kalma süresi zincirleme moral).
+- Maç önü/sonu röportaj seçenekleri (alçakgönüllü / iddialı / takımı savunan / taraftara oynayan) ve etkileri; sosyal medya gündemi.
+- İç sahada seri ile "kale" atmosferi, kötü gidişte taraftar protestosu.
+- Hocayla özel görüşmeler: oynama süresi, pozisyon değişikliği, transfer önerisi, ayrılma talebi.
+- Kriz/fırsat olayları: sakatlık dönüşü baskısı, transfer dedikoduları, sürpriz teklifler.
+
+**Aşama 5 — Yaşam dengesi ve gelişim**
+- **Rehabilitasyon ve korku eşiği:** ağır sakatlık sonrası kademeli dönüş (kulübeden giriş, antrenman temposu), ikili mücadelelerde "korkuyu yenme" süreci; eski sakatlık bölgesinin zorlu zemin/aşırı yüklenmede sinyal vermesi (kronik hassasiyet).
+- Sakatlık riskinin yorgunluk, sık maç, stres ve gece hayatına bağlanması (rastgelelik yerine birikimli risk).
+- Kişisel finans: güvenli birikim (faiz), gayrimenkul getirisi, kulüp/işletme yatırımı — kariyer sonrasına hazırlık.
+- Banka/yatırım, harcamaların odak ve moral üzerindeki etkisi; sponsor şartlarının denetlenmesi.
+- Özel yetenekler (plase bitirici, frikik ustası, pres canavarı, çalım sonrası patlama…) ve zayıf yön çalışması; mentorluk.
+- Sezon arası (yaz/kış) seçimleri: bireysel özel antrenman, kondisyon/esneklik kampı, tatil/dinlenme, aile/sosyal zaman — enerji, sakatlık direnci ve sezona başlangıç formuna etkisi; hazırlık maçları.
+- Eski dostluklar: yıllar önceki takım arkadaşıyla başka kulüpte veya milli takımda yeniden buluşma, korunan saha içi pas uyumu.
+
+**Aşama 6 — Transfer pazarı ve kulüp dünyası**
+- Dinamik piyasa değeri (performans, yaş, kalan sözleşme, lig prestiji) ve maaş skalası; sözleşme bitimine 6 ay kala **bonservissiz (Bosman) ön anlaşma** pazarlığı.
+- Pazarlık: maaş/süre, kiralık + satın alma opsiyonu, sonraki satıştan pay, şarta bağlı bonuslar, takas.
+- Kulüp tesisleri: antrenman tesisi, sağlık ekibi ve gençlik merkezi seviyeleri gelişim ve iyileşme hızını etkiler; kulüpler gelirle yatırım yapar.
+- Dinamik UEFA ülke/kulüp katsayısı: Avrupa başarısıyla yıllar içinde lig prestiji ve Avrupa kontenjanı değişir.
+- Kulüp hedefleri (kümede kalma, ilk 4, genç oynatma) ve finansa göre YZ transferleri.
+- Avrupa liglerinde de alt lig / küme düşme.
+- **Yaşayan tarih:** yıllar içinde kulüplerin finansal güç değişimi, yeni nesil yıldızların yükselişi, eski yıldızların emekliliği; lig şampiyonları, gol kralları ve kulüp tarihçesinin kendiliğinden yazılması (temeli bu sürümde var: yaşlanma, altyapı, emeklilik arşivi).
+
+**Aşama 7 — Modlar, kişiselleştirme ve tarihçe**
+- Başlangıç senaryoları (alt ligden genç, yüksek potansiyelli yetenek, tecrübeli isim), kendi kulübünü kur modu.
+- JSON/CSV ile kadro ve isim güncellemesi (içe aktarım ekranı).
+- **Kariyer Albümü:** unutulmaz anlar ayrı kartlar olarak saklanır (şampiyonluğu getiren son dakika golü, derbide hat-trick, VAR'dan dönen karar, ilk milli gol) — tarih, rakip, skor ve mini tekrar ile.
+- **Meydan okumalar ve rozetler:** "3. Lig'den başla, Süper Lig şampiyonu ol", "Avrupa ilk 10 liginden birinde gol kralı ol", "Aynı kulüpte 15 sezon oynayıp jübile yap" vb.
+- Hızlı modlar: kısa sezon/turnuva, tek maç penaltı/frikik düellosu; zorluk: rahat / gerçekçi / zorlu.
+- **Kariyer Günlüğü ve gazete kupürleri:** her sezonun kırılma anları manşet + kısa not olarak birikir.
+- **"İlkler" listesi:** ilk profesyonel maç, ilk gol, ilk derbi golü, ilk hat-trick, ilk kupa, ilk milli maç, ilk VAR kararı.
+- Kulüp/oyuncu müzesi, rekorlar, "Kariyer Zaman Tüneli", sezonluk form grafiği.
+- Capacitor ile Android/iOS paketleme, daha gelişmiş (yarı 3B) stadyum görünümü.
+
+**Aşama 8 — Efsane statüsü, jübile ve futbol sonrası hayat**
+- **Efsane statüsü** (Kulüp / Lig / Milli Efsane): sadakat (aynı kulüpte yıllar, zor dönemde ayrılmamak), kulüp rekorları (gol/asist/maç), kupalar ve bireysel ödüller, kritik anlar (derbi golleri, şampiyonluk maçları, finaller) ve taraftar bağı puanlanır.
+- **Jübile maçı:** eski takım arkadaşları ve efsanelerden oluşan "Yıldızlar Karması"na karşı oynanabilir veda maçı; forma numarası dakikasında tribünlerin ayağa kalkması, özel koreografi/pankart mesajları, son penaltı/frikik ve son gol şansı.
+- **Onurlar:** forma numarasının emekliye ayrılması, stadyum/tesis/altyapı köşesine isim, kulüp müzesinde yer, **Kariyer Efsane Kartı**.
+- **"Kariyer Filmi":** jübilede tüm kariyerin günlük, kupür, albüm anları ve ilkler üzerinden kronolojik sunumu.
+- Jübile sonrası isteğe bağlı yeni sayfa; ya da elçilik / yorumculuk / birikim-yatırım özetiyle sakin emeklilik finali.
+- Emeklilikten sonra hikâye sürer: teknik direktörlük (kadro/taktik/transfer yönetimi), sportif direktörlük, altyapı antrenörlüğü veya TV yorumculuğu.
+- Oyunculuk dönemindeki şöhret, liderlik, ilişkiler ve kulüp bağlılığı yeni görev tekliflerini belirler.

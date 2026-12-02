@@ -1,0 +1,347 @@
+import { h, bar, badge, modal } from '../dom';
+import { app, show, autosave } from '../app';
+import { LiveMatch, type LiveEvent } from '../../match/liveMatch';
+import { createMoment, step, userShoot, userPass, requestReturn, setMoveTarget, setHeaderAim, skillsOf, autoPlay, type MomentKind, type MomentState } from '../../match/moment';
+import { Renderer } from '../../match/render';
+import { stadiumFor } from '../../data/stadiums';
+import { VAR_KIND_TR } from '../../engine/var';
+import { userFixture, playWeek, isSeasonOver } from '../../engine/season';
+import { hubScreen } from './hub';
+import { seasonEndScreen } from './seasonEnd';
+
+type Mode = 'flow' | 'moment' | 'var' | 'hold' | 'ended';
+const SPEEDS = [0.32, 0.14, 0.05];
+
+export function matchScreen(): HTMLElement {
+  const w = app.world!;
+  const uf = userFixture(w)!;
+  const lm = new LiveMatch(w, uf.fx.h, uf.fx.a, 'league');
+  const home = lm.home, away = lm.away;
+  const canvas = h('canvas') as HTMLCanvasElement;
+  const ticker = h('div', { class: 'ticker' }, 'Hakem ilk düdüğü çalmak üzere…');
+  const flash = h('div', { class: 'flash' });
+  const overlay = h('div');
+  const pitchWrap = h('div', { class: 'pitch-wrap' }, canvas, flash, overlay, ticker);
+  const score = h('span', { class: 'sb-score' }, '0 - 0');
+  const minute = h('span', { class: 'sb-min' }, "0'");
+  const crest = (c: typeof home) => h('span', { class: 'crest', style: `background:${c.col[0]};color:${c.col[1]};border-color:${c.col[1]};width:32px;height:32px` }, c.short);
+  const scoreboard = h('div', { class: 'scoreboard' },
+    h('span', { class: 'sb-team' }, crest(home), h('span', { class: 'hide-sm' }, home.name)), score, minute, h('span', { class: 'sb-team' }, h('span', { class: 'hide-sm' }, away.name), crest(away)),
+    h('div', { class: 'sb-meta' }, `🏟️ ${home.stadium} · ${lm.atm.attendance.toLocaleString('tr-TR')} / ${home.cap.toLocaleString('tr-TR')} seyirci (%${Math.round(lm.atm.fill * 100)}) `, lm.imp.tags.map((t) => badge(t, t === 'DERBİ' ? 'red' : 'gold'))));
+  const feed = h('ul', { class: 'feed' });
+  const userBox = h('div', { class: 'card' });
+  const varBox = h('div', { class: 'card' }, h('h3', null, '🖥️ VAR'), h('div', { class: 'small muted' }, 'Henüz inceleme yok.'));
+  const side = h('aside', { class: 'side' }, userBox,
+    h('div', { class: 'card' }, h('h3', null, '📣 Atmosfer'), h('div', { class: 'small' }, `Doluluk %${Math.round(lm.atm.fill * 100)} · Meşale yoğunluğu %${Math.round(lm.atm.flareIntensity * 100)}`), lm.atm.choreo.length ? h('div', { class: 'small' }, 'Koreografi: ', lm.atm.choreo.map((c) => `${c.team === 'home' ? home.short : away.short} ${c.kind}`).join(', ')) : null),
+    varBox, h('div', { class: 'card' }, h('h3', null, 'Maç Akışı'), feed));
+  const controls = h('div', { class: 'controls' });
+  const root = h('div', { class: 'match' }, scoreboard, h('div', { class: 'match-body' }, pitchWrap, side), controls);
+
+  const r = new Renderer(canvas, lm.atm, { home: home.col, away: away.col, homeShort: home.short, awayShort: away.short, userTeam: lm.userSide, stadium: stadiumFor(home.id, home.col, home.cap), stadiumName: home.stadium });
+  let mode: Mode = 'hold';
+  let holdT = 2.2; // açılış: stadyum tanıtımı
+  let speed = lm.status === 'out' ? 2 : 0;
+  let acc = 0;
+  let phase = 0;
+  let homeAtt = true;
+  let st: MomentState | null = null;
+  let stKind: MomentKind = 'open';
+  let doneT = 0;
+  let chip = false;
+  let varEv: Extract<LiveEvent, { type: 'var' }> | null = null;
+  let varT = 0;
+  let varKey = '';
+  let raf = 0;
+  let last = performance.now();
+  if (lm.atm.flareIntensity > 0.55) r.flares('home', 10);
+
+  // ---------------------------------------------------------------- UI yardımcıları
+  const say = (t: string, imp = false) => {
+    ticker.textContent = t;
+    feed.prepend(h('li', { class: imp ? 'imp' : '' }, `${lm.minuteLabel()} ${t}`));
+    while (feed.children.length > 40) feed.lastChild!.remove();
+  };
+  const bigFlash = (t: string) => { flash.replaceChildren(h('span', null, t)); setTimeout(() => flash.replaceChildren(), 1800); };
+  const refreshUser = () => {
+    userBox.replaceChildren(h('h3', null, `${lm.user.fn} ${lm.user.ln}`),
+      h('div', { class: 'small muted' }, lm.status === 'out' ? 'Kadroda değil' : lm.userOn ? 'Sahada' : lm.status === 'sub' && !lm.userLeave ? `Yedek — giriş ~${lm.userEnter}'` : 'Oyun dışı'),
+      bar('Kondisyon', lm.userFit), h('div', { class: 'small' }, `Puan ${lm.minutesPlayed || lm.userOn ? lm.userRating || '6.0' : '-'} · Gol ${lm.us.goals} · Asist ${lm.us.assists} · Şut ${lm.us.shots}/${lm.us.onTarget}`));
+  };
+  const refreshScore = () => { score.textContent = `${lm.hg} - ${lm.ag}`; minute.textContent = lm.minuteLabel(); };
+
+  const flowControls = () => {
+    controls.replaceChildren(
+      ...['▶ 1x', '⏩ 2x', '⏭ 4x'].map((label, i) => h('button', { class: `btn small ${speed === i ? 'on' : ''}`, onclick: () => { speed = i; flowControls(); } }, label)),
+      h('button', { class: 'btn small', onclick: skipToEnd }, '⏩ Sona atla (otomatik)'),
+      h('div', { class: 'hint' }, lm.status === 'out' ? 'Bu maçta oynamıyorsun — izliyorsun.' : 'Top sana geldiğinde oyun duracak ve kontrol sende olacak.'));
+  };
+  const momentControls = () => {
+    const s = st!;
+    const btns: HTMLElement[] = [];
+    if (stKind === 'open') {
+      s.mates.forEach((m, i) => btns.push(h('button', { class: 'btn small', onclick: () => userPass(s, i) }, `${i + 1}: ${m.name}'e pas`)));
+      btns.push(h('button', { class: 'btn small', onclick: () => requestReturn(s) }, '🙋 Pas iste'));
+    }
+    if (stKind !== 'header') btns.push(h('button', { class: `btn small ${chip ? 'on' : ''}`, onclick: () => { chip = !chip; momentControls(); } }, chip ? '⤴ Aşırtma AÇIK' : '⤴ Aşırtma'));
+    const hints: Record<MomentKind, string> = {
+      open: 'Topa bas-sürükle-bırak: şut (uzunluk=güç, kavis=falso). Arkadaşına dokun: pas. Boş alana dokun: koş.',
+      freekick: 'Serbest vuruş: bas-sürükle-bırak. Baraj üzerinden falso için çizgiyi kavisli çiz!',
+      penalty: 'Penaltı: köşeyi seç, sürükle ve bırak. Kaleci bir tarafa atlayacak…',
+      header: 'Orta geliyor! Topun düşeceği yere koş (dokun), kaleye dokunarak kafa hedefini seç.',
+    };
+    controls.replaceChildren(...btns, h('div', { class: 'hint' }, hints[stKind]));
+  };
+
+  // ---------------------------------------------------------------- olay işleme
+  const startMoment = (kind: MomentKind) => {
+    const cast = lm.momentCast();
+    st = createMoment(kind, lm.user.pos, { ...skillsOf(lm.user), fit: lm.userFit }, lm.user.id % 30 + 1, lm.user.ln, cast.mates, cast.defs, cast.gk, (w.rng ^ (lm.minute * 7919) ^ Math.floor(performance.now())) | 0);
+    stKind = kind;
+    chip = false;
+    doneT = 0;
+    mode = 'moment';
+    momentControls();
+    if (kind === 'penalty') bigFlash('PENALTI!');
+  };
+  const handle = (ev: LiveEvent): boolean => {
+    switch (ev.type) {
+      case 'text': say(ev.text, ev.important); return false;
+      case 'goal':
+        refreshScore();
+        bigFlash(ev.byUser ? 'GOOOL!' : 'GOL!');
+        r.confetti(ev.team);
+        if (ev.team === 'home' && lm.atm.flareIntensity > 0.3) r.flares('home', 8);
+        if (ev.team === 'away' && lm.imp.derby) r.flares('away', 6);
+        mode = 'hold'; holdT = 2.2;
+        return true;
+      case 'flares': r.flares(ev.team); return false;
+      case 'invader': r.startInvader(); mode = 'hold'; holdT = 6; return true;
+      case 'half': bigFlash('DEVRE ARASI'); mode = 'hold'; holdT = 2.5; homeAtt = !homeAtt; return true;
+      case 'full': endMatch(); return true;
+      case 'moment': startMoment(ev.kind); return true;
+      case 'var': varEv = ev; varT = 0; mode = 'var'; controls.replaceChildren(h('button', { class: 'btn small', onclick: () => { varT = 99; } }, 'İncelemeyi geç'), h('div', { class: 'hint' }, 'VAR inceleme yapıyor…')); return true;
+    }
+  };
+  const pump = () => {
+    while (lm.queue.length) {
+      const ev = lm.queue.shift()!;
+      if (handle(ev)) { refreshScore(); refreshUser(); return true; }
+    }
+    refreshScore();
+    refreshUser();
+    return false;
+  };
+
+  function skipToEnd() {
+    let guard = 0;
+    while (!lm.finished && guard++ < 500) {
+      lm.tick();
+      while (lm.queue.length) {
+        const ev = lm.queue.shift()!;
+        if (ev.type === 'moment') {
+          const cast = lm.momentCast();
+          const s = createMoment(ev.kind, lm.user.pos, skillsOf(lm.user), 9, lm.user.ln, cast.mates, cast.defs, cast.gk, guard * 131 + 7);
+          lm.applyMoment(ev.kind, autoPlay(s));
+        } else if (ev.type === 'text' && ev.important) say(ev.text, true);
+      }
+    }
+    refreshScore();
+    endMatch();
+  }
+
+  function endMatch() {
+    if (mode === 'ended') return;
+    mode = 'ended';
+    const rep = lm.finished && w.user.lastReport && w.user.lastReport.week === w.week && w.user.lastReport.season === w.season ? w.user.lastReport : lm.finish();
+    refreshScore();
+    bigFlash('MAÇ SONU');
+    controls.replaceChildren(h('button', { class: 'btn primary', onclick: finishAndLeave }, 'Devam →'));
+    setTimeout(() => modal(`${rep.home} ${rep.hg} - ${rep.ag} ${rep.away}`, h('div', null,
+      h('p', null, rep.minutes ? `Puanın: ${rep.userRating} · ${rep.userGoals} gol · ${rep.userAssists} asist · ${rep.minutes} dakika` : 'Bu maçta süre almadın.'),
+      h('p', { class: 'small muted' }, `Goller: ${rep.scorers.map((s) => `${s.name} ${s.minute}'`).join(', ') || '—'}`),
+      rep.varLog.length ? h('div', null, h('b', null, 'VAR kararları'), h('ul', { class: 'news' }, rep.varLog.map((v) => h('li', null, `${v.minute}' ${v.onField} → ${v.final}${v.ofr ? ' (monitör)' : ''}`)))) : null,
+      h('b', null, '📺 Yorumcular'), rep.pundits.slice(0, 3).map((p) => h('p', { class: 'small' }, h('b', null, p.name), `: “${p.text}”`))),
+    [{ label: 'Devam', kind: 'primary', onClick: finishAndLeave }]), 900);
+  }
+  let left = false;
+  function finishAndLeave() {
+    if (left) return;
+    left = true;
+    playWeek(w, { userMatchPlayed: true });
+    autosave();
+    document.querySelectorAll('.modal-wrap').forEach((m) => m.remove());
+    show(isSeasonOver(w) ? seasonEndScreen : hubScreen);
+  }
+
+  // ---------------------------------------------------------------- VAR çizimi
+  const drawVarOverlay = (dt: number) => {
+    const ev = varEv!;
+    varT += dt;
+    const d = ev.decision;
+    const t1 = 1.4, t2 = 4.2, t3 = d.ofr ? 5.8 : t2, t4 = t3 + 2.2;
+    if (varT < t2 && ev.incident.scene) r.drawVar(ev.incident.scene, Math.max(0, (varT - t1) / (t2 - t1)), ev.incident.team);
+    else if (ev.incident.scene) r.drawVar(ev.incident.scene, 1, ev.incident.team);
+    const key = `${varT < t1 ? 0 : varT < t2 ? 1 : varT < t3 ? 2 : 3}`;
+    if (key !== varKey) {
+    varKey = key;
+    const head = h('div', { class: 'var-head' }, '▣ VAR KONTROLÜ', h('small', null, `${VAR_KIND_TR[ev.incident.kind]} · ${varT < t1 ? 'AVAR görüntüleri inceliyor…' : d.camera}`));
+    let foot: HTMLElement | null = null;
+    if (varT >= t2 && varT < t3) foot = h('div', { class: 'var-foot' }, h('div', { class: 'monitor' }, '🖥️ Hakem saha kenarındaki monitöre gidiyor (OFR)…'));
+    else if (varT >= t3) foot = h('div', { class: 'var-foot' }, h('div', { class: `var-decision ${d.overturned && /İPTAL|KIRMIZI/.test(d.title) ? 'no' : ''}` }, d.title), h('div', { class: 'var-sub' }, d.detail));
+    else if (varT >= t1 && ev.incident.kind === 'offside' && ev.incident.marginCm != null) foot = h('div', { class: 'var-foot' }, h('div', { class: 'var-sub' }, 'Kalibre ofsayt çizgileri çekiliyor…'));
+    overlay.replaceChildren(h('div', { class: 'var-ui' }, head, h('div'), foot));
+    }
+    if (varT >= t4) {
+      overlay.replaceChildren();
+      varBox.replaceChildren(h('h3', null, '🖥️ VAR'), h('table', null, lm.varLog.map((v) => h('tr', null, h('td', null, `${v.minute}'`), h('td', { class: 'small' }, v.final)))));
+      say(`VAR kararı: ${d.title}`, true);
+      if (d.outcome === 'redCard' || d.outcome === 'redStands') bigFlash('KIRMIZI KART');
+      varEv = null;
+      varKey = '';
+      mode = 'flow';
+      flowControls();
+      pump();
+    }
+  };
+
+  // ---------------------------------------------------------------- girdi
+  let drag: null | { mode: 'aim' | 'move' | 'head'; sx: number; sy: number; pts: { x: number; y: number }[]; wx: number; wy: number } = null;
+  let aim: { active: boolean; x: number; y: number; power: number; curve: number; chip: boolean } | null = null;
+  const local = (e: PointerEvent) => { const b = canvas.getBoundingClientRect(); return { cx: e.clientX - b.left, cy: e.clientY - b.top }; };
+  const computeAim = () => {
+    if (!drag || drag.pts.length < 2 || !st) return;
+    const a = drag.pts[0], b = drag.pts[drag.pts.length - 1];
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const L = Math.hypot(dx, dy);
+    const size = Math.min(canvas.clientWidth, canvas.clientHeight);
+    const power = Math.min(1, L / (size * 0.42));
+    let dev = 0;
+    for (const p of drag.pts) {
+      const c = ((p.x - a.x) * dy - (p.y - a.y) * dx) / (L || 1);
+      if (Math.abs(c) > Math.abs(dev)) dev = c;
+    }
+    const curve = Math.max(-1, Math.min(1, (-dev / (L || 1)) * 2.6));
+    const wa = r.toWorld(a.x, a.y), wb = r.toWorld(b.x, b.y);
+    aim = { active: L > 6, x: st.ball.x + (wb.x - wa.x), y: st.ball.y + (wb.y - wa.y), power, curve, chip };
+  };
+  canvas.addEventListener('pointerdown', (e) => {
+    if (mode !== 'moment' || !st || st.done) return;
+    canvas.setPointerCapture(e.pointerId);
+    const { cx, cy } = local(e);
+    const wp = r.toWorld(cx, cy);
+    if (stKind === 'header') {
+      if (wp.y < 2.5) { setHeaderAim(st, wp.x, wp.y < -0.6 ? 2 : 0.6); drag = { mode: 'head', sx: cx, sy: cy, pts: [], wx: wp.x, wy: wp.y }; }
+      else { setMoveTarget(st, wp.x, wp.y); drag = { mode: 'move', sx: cx, sy: cy, pts: [], wx: wp.x, wy: wp.y }; }
+      return;
+    }
+    const ballOwnedOrSet = st.ball.owner === st.user || stKind !== 'open';
+    if (ballOwnedOrSet && Math.hypot(wp.x - st.ball.x, wp.y - st.ball.y) < 4) { drag = { mode: 'aim', sx: cx, sy: cy, pts: [{ x: cx, y: cy }], wx: wp.x, wy: wp.y }; return; }
+    const mi = st.mates.findIndex((m) => Math.hypot(m.x - wp.x, m.y - wp.y) < 2.4);
+    if (mi >= 0 && st.ball.owner === st.user) { userPass(st, mi); return; }
+    if (mi >= 0 && st.ball.owner === st.mates[mi]) { requestReturn(st); return; }
+    setMoveTarget(st, wp.x, wp.y);
+    drag = { mode: 'move', sx: cx, sy: cy, pts: [], wx: wp.x, wy: wp.y };
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const { cx, cy } = local(e);
+    mouse = r.toWorld(cx, cy);
+    if (!drag || !st) return;
+    if (drag.mode === 'aim') { drag.pts.push({ x: cx, y: cy }); computeAim(); }
+    else if (drag.mode === 'move') { const wp = r.toWorld(cx, cy); setMoveTarget(st, wp.x, wp.y); }
+    else if (drag.mode === 'head') { const wp = r.toWorld(cx, cy); setHeaderAim(st, wp.x, wp.y < -0.6 ? 2 : 0.6); }
+  });
+  const up = () => {
+    if (drag?.mode === 'aim' && st && aim && aim.active) userShoot(st, { dirX: aim.x - st.ball.x, dirY: aim.y - st.ball.y, power: aim.power, curve: aim.curve, chip: aim.chip });
+    drag = null; aim = null;
+  };
+  canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointercancel', () => { drag = null; aim = null; });
+
+  // klavye
+  let mouse = { x: 34, y: 5 };
+  const keys = new Set<string>();
+  let charge = -1;
+  let kCurve = 0;
+  const onKey = (e: KeyboardEvent, down: boolean) => {
+    const k = e.key.toLowerCase();
+    if (down) keys.add(k); else keys.delete(k);
+    if (mode !== 'moment' || !st) return;
+    if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
+    if (down && k === 'c') { chip = !chip; momentControls(); }
+    if (down && k === 'q') kCurve = Math.max(-1, kCurve - 0.35);
+    if (down && k === 'e') kCurve = Math.min(1, kCurve + 0.35);
+    if (down && k === 'r') requestReturn(st);
+    if (down && /^[1-4]$/.test(k)) userPass(st, Number(k) - 1);
+    if (k === ' ') {
+      if (down && charge < 0) charge = 0;
+      if (!down && charge >= 0) {
+        userShoot(st, { dirX: mouse.x - st.ball.x, dirY: mouse.y - st.ball.y, power: Math.min(1, charge), curve: kCurve, chip });
+        charge = -1; kCurve = 0; aim = null;
+      }
+    }
+  };
+  const kd = (e: KeyboardEvent) => onKey(e, true);
+  const ku = (e: KeyboardEvent) => onKey(e, false);
+  window.addEventListener('keydown', kd);
+  window.addEventListener('keyup', ku);
+
+  // ---------------------------------------------------------------- döngü
+  const loop = (now: number) => {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    r.update(dt);
+    phase += dt;
+    if (mode === 'hold') {
+      holdT -= dt;
+      r.drawOverview(phase, homeAtt);
+      if (holdT <= 0) { mode = 'flow'; flowControls(); if (pump()) { /* engelleyici olay */ } }
+    } else if (mode === 'flow') {
+      acc += dt;
+      r.drawOverview(phase, homeAtt);
+      if (acc >= SPEEDS[speed]) {
+        acc = 0;
+        if (Math.random() < 0.08) homeAtt = !homeAtt;
+        lm.tick();
+        pump();
+      }
+    } else if (mode === 'moment' && st) {
+      const s = st;
+      s.keyVel.x = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
+      s.keyVel.y = (keys.has('s') || keys.has('arrowdown') ? 1 : 0) - (keys.has('w') || keys.has('arrowup') ? 1 : 0);
+      if (charge >= 0) { charge += dt * 0.9; aim = { active: true, x: mouse.x, y: mouse.y, power: Math.min(1, charge), curve: kCurve, chip }; }
+      const sub = 3;
+      for (let i = 0; i < sub; i++) step(s, dt / sub);
+      r.drawMoment(s, aim);
+      if (s.messageT > 0) ticker.textContent = s.message;
+      if (s.done) {
+        doneT += dt;
+        if (doneT > 1.7) {
+          const res = s.done;
+          if (res.outcome === 'goal' && res.scorer === 'user') r.confetti(lm.userSide);
+          st = null;
+          lm.applyMoment(stKind, res);
+          mode = 'flow';
+          flowControls();
+          pump();
+        }
+      }
+    } else if (mode === 'var' && varEv) {
+      drawVarOverlay(dt);
+    } else if (mode === 'ended') {
+      r.drawOverview(phase * 0.2, homeAtt);
+    }
+    raf = requestAnimationFrame(loop);
+  };
+
+  const ro = new ResizeObserver(() => r.resize());
+  requestAnimationFrame(() => {
+    ro.observe(pitchWrap);
+    r.resize();
+    refreshUser();
+    flowControls();
+    controls.prepend(h('span', { class: 'small muted' }, `${home.stadium} — `));
+    raf = requestAnimationFrame(loop);
+  });
+  app.cleanup = () => { cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); };
+  return root;
+}
