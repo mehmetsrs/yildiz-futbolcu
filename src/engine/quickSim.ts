@@ -2,6 +2,7 @@ import { A, type Club, type Player, type Pos, type World } from '../core/types';
 import type { Rng } from '../core/rng';
 import { clamp } from '../core/util';
 import { effective } from './ratings';
+import { giveYellow, giveRed, serveSuspensions } from './referee';
 
 export const FORMATION: Pos[] = ['GK', 'CB', 'CB', 'FB', 'FB', 'DM', 'CM', 'AM', 'W', 'W', 'ST'];
 
@@ -9,7 +10,7 @@ export interface Lineup { xi: Player[]; bench: Player[]; att: number; def: numbe
 
 /** En iyi 11'i seçer. Kullanıcının teknik direktörle ilişkisi seçimi etkiler. */
 export function selectLineup(world: World, club: Club): Lineup {
-  const pool = club.squad.map((id) => world.players[id]).filter((p) => p && !p.inj);
+  const pool = club.squad.map((id) => world.players[id]).filter((p) => p && !p.inj && !(p.susp && p.susp > 0));
   const score = (p: Player) => effective(p) + (p.user ? 4 + (world.user.managerRel - 50) * 0.15 : 0);
   const used = new Set<number>();
   const xi: Player[] = [];
@@ -56,9 +57,11 @@ export function pickAssister(lu: Lineup, scorer: number, rng: Rng, exclude?: num
 }
 
 export interface UserOverride { pid: number; rating: number; played: boolean; fitAfter: number }
+/** Canlı maçta gösterilen kartlar (verilirse rastgele kart üretilmez). */
+export interface CardEvent { pid: number; kind: 'Y' | 'R' | 'YR'; minute: number }
 
 /** Bir maçın sonucunu oyuncu istatistiklerine işler (hızlı sim ve interaktif maç ortak kullanır). */
-export function recordMatch(hl: Lineup, al: Lineup, hg: number, ag: number, goals: Goal[], rng: Rng, user?: UserOverride): Map<number, number> {
+export function recordMatch(hl: Lineup, al: Lineup, hg: number, ag: number, goals: Goal[], rng: Rng, user?: UserOverride, cards?: CardEvent[]): Map<number, number> {
   const ratings = new Map<number, number>();
   for (const g of goals) {
     ratings.set(g.pid, (ratings.get(g.pid) ?? 0) + 1);
@@ -84,13 +87,24 @@ export function recordMatch(hl: Lineup, al: Lineup, hg: number, ag: number, goal
       p.s.rSum += r;
       p.fit = clamp(p.fit - rng.int(14, 26) * (1.25 - p.a[A.stamina] / 200), 20, 100);
       p.form = clamp(p.form + (r - 6.5) * 6, 5, 99);
-      if (rng.chance(0.11)) p.s.yel++;
-      if (rng.chance(0.006)) p.s.red++;
+      if (!cards) {
+        if (rng.chance(0.11)) giveYellow(p);
+        else if (rng.chance(0.006)) giveRed(p, rng.int(1, 3));
+      }
       if (!p.user && rng.chance(0.012)) p.inj = rollInjury(rng);
     }
   };
   fin(hl, hg - ag);
   fin(al, ag - hg);
+  if (cards) {
+    for (const c of cards) {
+      const p = byId.get(c.pid) ?? [...hl.bench, ...al.bench].find((x) => x.id === c.pid);
+      if (!p) continue;
+      if (c.kind === 'Y') giveYellow(p);
+      else if (c.kind === 'YR') { p.s.yel++; giveRed(p, 1); }
+      else giveRed(p, rng.int(1, 3));
+    }
+  }
   if (user && user.played) {
     const up = byId.get(user.pid);
     if (up) {
@@ -105,10 +119,13 @@ export function recordMatch(hl: Lineup, al: Lineup, hg: number, ag: number, goal
 }
 
 /** Hızlı maç simülasyonu (Poisson). */
-export function quickSim(world: World, home: Club, away: Club, rng: Rng, opts: { neutral?: boolean; record?: boolean } = {}): SimResult {
+export function quickSim(world: World, home: Club, away: Club, rng: Rng, opts: { neutral?: boolean; record?: boolean; goalMul?: number } = {}): SimResult {
   const hl = selectLineup(world, home);
   const al = selectLineup(world, away);
-  const [lh, la] = expectedGoals(hl, al, opts.neutral);
+  if (opts.record !== false) { serveSuspensions(world, home); serveSuspensions(world, away); }
+  const [lh0, la0] = expectedGoals(hl, al, opts.neutral);
+  const gm = opts.goalMul ?? 1;
+  const lh = lh0 * gm, la = la0 * gm;
   const hg = rng.poisson(lh);
   const ag = rng.poisson(la);
   const goals: Goal[] = [];

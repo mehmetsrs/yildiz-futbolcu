@@ -2,6 +2,7 @@ import { GOAL_L, GOAL_R, GOAL_C, type MomentState, type Ent } from './moment';
 import type { VarScene } from '../engine/var';
 import type { Atmosphere } from '../engine/atmosphere';
 import type { StadiumProfile } from '../data/stadiums';
+import type { Conditions } from '../engine/conditions';
 
 /**
  * CANVAS RENDERER — saha, tribünler (taraftar, koreografi, meşale, duman), saha işgalcisi,
@@ -29,6 +30,28 @@ export class Renderer {
   invader: { t: number; x: number; y: number; sx: number[]; sy: number[] } | null = null;
   cheerTeam: 'home' | 'away' = 'home';
   builtFor = 44;
+  cond: Conditions | null = null;
+  wx: { x: number; y: number; l: number; r: number }[] = []; // yağış parçacıkları (0-1 ekran)
+  armband = false;
+  tense = 0; // 0-1: gerginlikte nişan titrer
+  private mud: { x: number; y: number; r: number }[] = [];
+
+  setConditions(c: Conditions): void {
+    this.cond = c;
+    const n = c.weather === 'saganak' ? 260 : c.weather === 'yagmur' ? 140 : c.weather === 'kar' ? 170 : 0;
+    this.wx = Array.from({ length: n }, () => ({ x: Math.random(), y: Math.random(), l: 0.5 + Math.random() * 0.5, r: Math.random() }));
+    // çamur/kar izleri: kale ağzı ve penaltı noktası çevresinde yoğun
+    let seed = 7;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    // aşınma, gerçekte kale ağzı (5 m kutusu), penaltı noktası ve orta koridorda yoğunlaşır
+    const k = c.pitch === 'camur' ? 40 : c.pitch === 'agir' ? 22 : c.pitch === 'karli' ? 30 : 0;
+    this.mud = Array.from({ length: k }, () => {
+      const zone = rnd();
+      if (zone < 0.45) return { x: 34 + (rnd() - 0.5) * 14, y: rnd() * 6.5, r: 0.6 + rnd() * 1.4 };
+      if (zone < 0.7) return { x: 34 + (rnd() - 0.5) * 6, y: 9 + rnd() * 4, r: 0.5 + rnd() * 1.1 };
+      return { x: 34 + (rnd() - 0.5) * 22, y: 14 + rnd() * 40, r: 0.4 + rnd() * 1.2 };
+    });
+  }
 
   constructor(public canvas: HTMLCanvasElement, public atm: Atmosphere, public col: SceneColors) {
     this.ctx = canvas.getContext('2d')!;
@@ -123,6 +146,16 @@ export class Renderer {
       if (p.kind === 'smoke') p.r += dt * 0.9;
     }
     this.parts = this.parts.filter((p) => p.life < p.max).slice(-900);
+    if (this.cond && this.wx.length) {
+      const snow = this.cond.weather === 'kar';
+      const wind = this.cond.wind.x * (snow ? 0.06 : 0.03);
+      for (const q of this.wx) {
+        q.y += dt * (snow ? 0.06 + q.l * 0.05 : 0.9 + q.l * 0.6);
+        q.x += dt * (wind + (snow ? Math.sin(this.time * 1.5 + q.r * 9) * 0.01 : 0.05));
+        if (q.y > 1) { q.y -= 1; q.x = Math.random(); }
+        if (q.x > 1) q.x -= 1; else if (q.x < 0) q.x += 1;
+      }
+    }
     const inv = this.invader;
     if (inv) {
       inv.t += dt;
@@ -287,7 +320,27 @@ export class Renderer {
       ctx.fillStyle = i % 2 ? '#2f8f3a' : '#2a8434';
       ctx.fillRect(this.X(-1.6), this.Y(-1.6 + (depth / stripes) * i), 71.2 * s, (depth / stripes) * s + 1);
     }
-    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    const pc = this.cond?.pitch;
+    if (pc && pc !== 'iyi') {
+      const tint: Record<string, string> = { islak: 'rgba(10,40,70,0.22)', agir: 'rgba(70,50,20,0.16)', camur: 'rgba(80,55,25,0.26)', karli: 'rgba(240,244,250,0.72)', donmus: 'rgba(215,232,250,0.38)' };
+      ctx.fillStyle = tint[pc];
+      ctx.fillRect(this.X(-1.6), this.Y(-1.6), 71.2 * s, depth * s);
+      const mudA = pc === 'camur' ? 0.5 : pc === 'karli' ? 0.42 : 0.3;
+      const mudC = pc === 'karli' ? '62,118,60' : '96,68,34';
+      for (const m of this.mud) {
+        const x = this.X(m.x), y = this.Y(m.y), r = m.r * s;
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        g.addColorStop(0, `rgba(${mudC},${mudA})`); g.addColorStop(0.6, `rgba(${mudC},${mudA * 0.55})`); g.addColorStop(1, `rgba(${mudC},0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.7, m.x, 0, 7); ctx.fill();
+      }
+      if (pc === 'islak') {
+        const g = ctx.createLinearGradient(0, this.Y(0), 0, this.Y(VY1));
+        g.addColorStop(0, 'rgba(255,255,255,0.0)'); g.addColorStop(0.5, 'rgba(255,255,255,0.07)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = g; ctx.fillRect(this.X(-1.6), this.Y(-1.6), 71.2 * s, depth * s);
+      }
+    }
+    ctx.strokeStyle = pc === 'karli' ? 'rgba(70,120,255,0.95)' : 'rgba(255,255,255,0.9)';
     ctx.lineWidth = Math.max(1, s * 0.12);
     const line = (pts: [number, number][]) => { ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(this.X(x), this.Y(y)) : ctx.moveTo(this.X(x), this.Y(y)))); ctx.stroke(); };
     line([[0, VY1], [0, 0], [68, 0], [68, VY1]]);
@@ -400,10 +453,63 @@ export class Renderer {
     const r = s * (0.36 + bz * 0.05);
     const cx = this.X(bx), cy = this.Y(by - bz * 0.35);
     const g = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.1, cx, cy, r);
-    g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#bfc5cc');
+    const snowBall = this.cond?.pitch === 'karli' || this.cond?.weather === 'kar';
+    g.addColorStop(0, snowBall ? '#ffd08a' : '#ffffff'); g.addColorStop(1, snowBall ? '#ff7a1a' : '#bfc5cc');
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill();
     ctx.strokeStyle = '#333'; ctx.lineWidth = 1; ctx.stroke();
+  }
+
+  /** Gece ışıkları, yağmur, kar ve sis katmanı (en üstte çizilir). */
+  drawWeatherFx(): void {
+    const c = this.cond;
+    if (!c) return;
+    const { ctx } = this;
+    const W = this.canvas.width, H = this.canvas.height;
+    if (c.kickoff === 'gece' || c.kickoff === 'aksam') {
+      ctx.fillStyle = c.kickoff === 'gece' ? 'rgba(5,10,35,0.34)' : 'rgba(40,20,40,0.14)';
+      ctx.fillRect(0, 0, W, H);
+      if (c.kickoff === 'gece') {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (const [fx, fy] of [[-6, -8], [74, -8], [-6, VY1 - 2], [74, VY1 - 2]]) {
+          const x = this.X(fx), y = this.Y(fy);
+          const g = ctx.createRadialGradient(x, y, 0, x, y, this.s * 30);
+          g.addColorStop(0, 'rgba(255,250,220,0.35)'); g.addColorStop(0.15, 'rgba(255,250,220,0.08)'); g.addColorStop(1, 'rgba(255,250,220,0)');
+          ctx.fillStyle = g; ctx.fillRect(x - this.s * 30, y - this.s * 30, this.s * 60, this.s * 60);
+          ctx.fillStyle = 'rgba(255,255,240,0.9)';
+          ctx.fillRect(x - this.s * 1.2, y - this.s * 0.4, this.s * 2.4, this.s * 0.8);
+        }
+        ctx.restore();
+      }
+    }
+    if (c.weather === 'yagmur' || c.weather === 'saganak') {
+      ctx.strokeStyle = c.weather === 'saganak' ? 'rgba(190,210,235,0.45)' : 'rgba(190,210,235,0.32)';
+      ctx.lineWidth = Math.max(1, this.dpr * 0.8);
+      const slant = c.wind.x * 0.02 + 0.015;
+      ctx.beginPath();
+      for (const q of this.wx) {
+        const x = q.x * W, y = q.y * H, L = H * 0.03 * q.l;
+        ctx.moveTo(x, y); ctx.lineTo(x + slant * L * 8, y + L);
+      }
+      ctx.stroke();
+      if (c.weather === 'saganak') { ctx.fillStyle = 'rgba(30,40,60,0.12)'; ctx.fillRect(0, 0, W, H); }
+    } else if (c.weather === 'kar') {
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      for (const q of this.wx) { ctx.beginPath(); ctx.arc(q.x * W, q.y * H, (1 + q.l * 2) * this.dpr, 0, 7); ctx.fill(); }
+    } else if (c.weather === 'sis') {
+      // uzak taraf (tribün/kale arkası) daha sisli + yavaş sürüklenen sis bantları
+      const g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, 'rgba(205,210,216,0.62)'); g.addColorStop(0.45, 'rgba(205,210,216,0.3)'); g.addColorStop(1, 'rgba(205,210,216,0.18)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      for (let i = 0; i < 4; i++) {
+        const y = H * (0.15 + i * 0.22) + Math.sin(this.time * 0.2 + i) * H * 0.03;
+        const x = ((this.time * 12 * (i % 2 ? 1 : -1) + i * 300) % (W * 1.5)) - W * 0.25;
+        const bg = ctx.createRadialGradient(x, y, 0, x, y, W * 0.4);
+        bg.addColorStop(0, 'rgba(225,228,232,0.22)'); bg.addColorStop(1, 'rgba(225,228,232,0)');
+        ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+      }
+    }
   }
 
   /** Kontrol edilen pozisyonu çizer. */
@@ -428,7 +534,7 @@ export class Renderer {
     for (const d of st.defs) this.drawPlayer(d, oc, oe);
     this.drawPlayer(st.gk, '#1fb5a8', '#0b4a44');
     st.mates.forEach((m, i) => this.drawPlayer(m, uc, ue, false, `${i + 1} · ${m.name}`));
-    this.drawPlayer(st.user, uc, ue, true, 'SEN');
+    this.drawPlayer(st.user, uc, ue, true, this.armband ? 'SEN ©' : 'SEN');
     // kafa nişanı
     if (st.kind === 'header') {
       ctx.strokeStyle = '#ffd400';
@@ -445,11 +551,13 @@ export class Renderer {
     }
     this.drawParticles();
     this.drawInvader();
+    this.drawWeatherFx();
     ctx.restore();
   }
 
   private drawAim(bx: number, by: number, aim: { x: number; y: number; power: number; curve: number; chip: boolean }): void {
     const { ctx, s } = this;
+    if (this.tense > 0) aim = { ...aim, x: aim.x + (Math.random() - 0.5) * this.tense * 1.2, y: aim.y + (Math.random() - 0.5) * this.tense * 1.2 };
     const dx = aim.x - bx, dy = aim.y - by;
     const L = Math.hypot(dx, dy) || 1;
     const len = 6 + aim.power * 22;
@@ -491,6 +599,7 @@ export class Renderer {
     this.drawBall(bx + 0.8, 20 + Math.cos(phase * 0.5 + bi * 1.3) * 6 + (bi % 2) * 8 - 0.8, 0);
     this.drawParticles();
     this.drawInvader();
+    this.drawWeatherFx();
     void ctx; void s;
   }
 

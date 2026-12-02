@@ -1,6 +1,8 @@
 import { h, bar, badge, modal } from '../dom';
 import { app, show, autosave } from '../app';
-import { LiveMatch, type LiveEvent } from '../../match/liveMatch';
+import { LiveMatch, TACTIC_TR, ROLE_TR, type LiveEvent, type Tactic, type Role } from '../../match/liveMatch';
+import { CrowdAudio } from '../../match/audio';
+import { SIGS } from '../../engine/identity';
 import { createMoment, step, userShoot, userPass, requestReturn, setMoveTarget, setHeaderAim, skillsOf, autoPlay, type MomentKind, type MomentState } from '../../match/moment';
 import { Renderer } from '../../match/render';
 import { stadiumFor } from '../../data/stadiums';
@@ -27,17 +29,35 @@ export function matchScreen(): HTMLElement {
   const crest = (c: typeof home) => h('span', { class: 'crest', style: `background:${c.col[0]};color:${c.col[1]};border-color:${c.col[1]};width:32px;height:32px` }, c.short);
   const scoreboard = h('div', { class: 'scoreboard' },
     h('span', { class: 'sb-team' }, crest(home), h('span', { class: 'hide-sm' }, home.name)), score, minute, h('span', { class: 'sb-team' }, h('span', { class: 'hide-sm' }, away.name), crest(away)),
-    h('div', { class: 'sb-meta' }, `🏟️ ${home.stadium} · ${lm.atm.attendance.toLocaleString('tr-TR')} / ${home.cap.toLocaleString('tr-TR')} seyirci (%${Math.round(lm.atm.fill * 100)}) `, lm.imp.tags.map((t) => badge(t, t === 'DERBİ' ? 'red' : 'gold'))));
+    h('div', { class: 'sb-meta' }, `🏟️ ${home.stadium} · ${lm.atm.attendance.toLocaleString('tr-TR')} / ${home.cap.toLocaleString('tr-TR')} seyirci (%${Math.round(lm.atm.fill * 100)}) `, lm.imp.tags.map((t) => badge(t, t === 'DERBİ' ? 'red' : 'gold'))),
+    h('div', { class: 'sb-meta' }, `${lm.cond.label} · 🟨 Hakem: ${lm.ref.name}`));
+  const xgLine = h('div', { class: 'small muted' }, 'xG 0.00 - 0.00');
+  const touch = h('div', { class: 'card' });
   const feed = h('ul', { class: 'feed' });
   const userBox = h('div', { class: 'card' });
   const varBox = h('div', { class: 'card' }, h('h3', null, '🖥️ VAR'), h('div', { class: 'small muted' }, 'Henüz inceleme yok.'));
-  const side = h('aside', { class: 'side' }, userBox,
+  const side = h('aside', { class: 'side' }, h('button', { class: 'btn small side-close', onclick: () => side.classList.remove('open') }, '✕ Kapat'), userBox, touch,
     h('div', { class: 'card' }, h('h3', null, '📣 Atmosfer'), h('div', { class: 'small' }, `Doluluk %${Math.round(lm.atm.fill * 100)} · Meşale yoğunluğu %${Math.round(lm.atm.flareIntensity * 100)}`), lm.atm.choreo.length ? h('div', { class: 'small' }, 'Koreografi: ', lm.atm.choreo.map((c) => `${c.team === 'home' ? home.short : away.short} ${c.kind}`).join(', ')) : null),
     varBox, h('div', { class: 'card' }, h('h3', null, 'Maç Akışı'), feed));
   const controls = h('div', { class: 'controls' });
   const root = h('div', { class: 'match' }, scoreboard, h('div', { class: 'match-body' }, pitchWrap, side), controls);
 
   const r = new Renderer(canvas, lm.atm, { home: home.col, away: away.col, homeShort: home.short, awayShort: away.short, userTeam: lm.userSide, stadium: stadiumFor(home.id, home.col, home.cap), stadiumName: home.stadium });
+  if (import.meta.env.DEV) {
+    // yalnızca geliştirme: ?wx=hava,zemin,saat (ör. ?wx=kar,karli,gece) görsel test için
+    const q = new URLSearchParams(location.search).get('wx');
+    if (q) { const [weather, pitch, kickoff] = q.split(','); Object.assign(lm.cond, { weather, pitch: pitch || lm.cond.pitch, kickoff: kickoff || lm.cond.kickoff }); }
+  }
+  r.setConditions(lm.cond);
+  r.armband = lm.captain;
+  const audio = new CrowdAudio();
+  let muted = false;
+  try { muted = localStorage.getItem('yf-mute') === '1'; } catch { /* depolama yok */ }
+  audio.muted = muted;
+  const startAudio = () => { audio.start(); };
+  window.addEventListener('pointerdown', startAudio, { once: true });
+  window.addEventListener('keydown', startAudio, { once: true });
+  const muteBtn = h('button', { class: 'btn small', onclick: () => { muted = !muted; audio.setMuted(muted); audio.start(); muteBtn.textContent = muted ? '🔇 Ses kapalı' : '🔊 Tribün sesi'; try { localStorage.setItem('yf-mute', muted ? '1' : '0'); } catch { /* yok */ } } }, muted ? '🔇 Ses kapalı' : '🔊 Tribün sesi');
   let mode: Mode = 'hold';
   let holdT = 2.2; // açılış: stadyum tanıtımı
   let speed = lm.status === 'out' ? 2 : 0;
@@ -65,7 +85,28 @@ export function matchScreen(): HTMLElement {
   const refreshUser = () => {
     userBox.replaceChildren(h('h3', null, `${lm.user.fn} ${lm.user.ln}`),
       h('div', { class: 'small muted' }, lm.status === 'out' ? 'Kadroda değil' : lm.userOn ? 'Sahada' : lm.status === 'sub' && !lm.userLeave ? `Yedek — giriş ~${lm.userEnter}'` : 'Oyun dışı'),
-      bar('Kondisyon', lm.userFit), h('div', { class: 'small' }, `Puan ${lm.minutesPlayed || lm.userOn ? lm.userRating || '6.0' : '-'} · Gol ${lm.us.goals} · Asist ${lm.us.assists} · Şut ${lm.us.shots}/${lm.us.onTarget}`));
+      bar('Kondisyon', lm.userFit),
+      h('div', { class: 'flowbar' }, h('span', { class: 'small' }, `Akış: ${lm.flowLabel}`), h('div', { class: 'flowtrack' }, h('div', { class: 'flowfill', style: `left:${lm.flow < 0 ? 50 + lm.flow / 2 : 50}%;width:${Math.abs(lm.flow) / 2}%;background:${lm.flow >= 0 ? '#ffb000' : '#5aa0ff'}` }))),
+      h('div', { class: 'small' }, `Puan ${lm.minutesPlayed || lm.userOn ? lm.userRating || '6.0' : '-'} · Gol ${lm.us.goals} · Asist ${lm.us.assists} · Şut ${lm.us.shots}/${lm.us.onTarget} · xG ${lm.userXg.toFixed(2)}`),
+      lm.user.sig ? h('div', { class: 'small muted' }, `${SIGS[lm.user.sig].icon} İmza: ${SIGS[lm.user.sig].label}`) : '',
+      lm.userCard ? h('div', { class: 'small' }, lm.userCard === 'Y' ? '🟨 Sarı kartın var — dikkat!' : '🟥 Oyundan atıldın') : '',
+      xgLine);
+    xgLine.textContent = `Takım xG: ${home.short} ${lm.xg[0].toFixed(2)} - ${lm.xg[1].toFixed(2)} ${away.short} · Şut ${lm.shots[0]}-${lm.shots[1]}`;
+    r.tense = lm.flow <= -40 ? Math.min(1, (-lm.flow - 30) / 60) : 0;
+    refreshTouch();
+  };
+  let touchKey = '';
+  const refreshTouch = () => {
+    const key = `${lm.userOn}|${lm.tactic[lm.userSide]}|${lm.role}|${lm.canDissent}|${lm.minute - lm.lastTalk < 8}`;
+    if (key === touchKey) return;
+    touchKey = key;
+    const tacticBtns = (Object.keys(TACTIC_TR) as Tactic[]).map((t) => h('button', { class: `btn small ${lm.tactic[lm.userSide] === t ? 'on' : ''}`, disabled: !lm.userOn || lm.minute - lm.lastTalk < 8, onclick: () => { const res = lm.suggestTactic(t); say(res.text, true); pump(); } }, TACTIC_TR[t]));
+    const roleBtns = (Object.keys(ROLE_TR) as Role[]).map((ro) => h('button', { class: `btn small ${lm.role === ro ? 'on' : ''}`, disabled: !lm.userOn, onclick: () => { lm.changeRole(ro); pump(); } }, ROLE_TR[ro]));
+    touch.replaceChildren(h('h3', null, '📋 Saha Kenarı'),
+      h('div', { class: 'small muted' }, `Takım taktiği: ${TACTIC_TR[lm.tactic[lm.userSide]]} · Rolün: ${ROLE_TR[lm.role]}`),
+      h('div', { class: 'small' }, 'Hocaya öner:'), h('div', { class: 'btnrow' }, ...tacticBtns),
+      h('div', { class: 'small' }, 'Rolünü değiştir:'), h('div', { class: 'btnrow' }, ...roleBtns),
+      h('div', { class: 'btnrow' }, h('button', { class: `btn small ${lm.canDissent ? 'alert' : ''}`, disabled: !lm.canDissent, onclick: () => { const t = lm.doDissent(); if (/itiraz/i.test(t) || /hakem/i.test(t)) audio.whistles(); pump(); } }, lm.captain ? '🗣️ Kaptan olarak hakemle konuş' : '🗣️ Hakeme itiraz et'), muteBtn));
   };
   const refreshScore = () => { score.textContent = `${lm.hg} - ${lm.ag}`; minute.textContent = lm.minuteLabel(); };
 
@@ -73,6 +114,7 @@ export function matchScreen(): HTMLElement {
     controls.replaceChildren(
       ...['▶ 1x', '⏩ 2x', '⏭ 4x'].map((label, i) => h('button', { class: `btn small ${speed === i ? 'on' : ''}`, onclick: () => { speed = i; flowControls(); } }, label)),
       h('button', { class: 'btn small', onclick: skipToEnd }, '⏩ Sona atla (otomatik)'),
+      h('button', { class: 'btn small side-toggle', onclick: () => side.classList.add('open') }, '📋 Saha kenarı'),
       h('div', { class: 'hint' }, lm.status === 'out' ? 'Bu maçta oynamıyorsun — izliyorsun.' : 'Top sana geldiğinde oyun duracak ve kontrol sende olacak.'));
   };
   const momentControls = () => {
@@ -95,7 +137,7 @@ export function matchScreen(): HTMLElement {
   // ---------------------------------------------------------------- olay işleme
   const startMoment = (kind: MomentKind) => {
     const cast = lm.momentCast();
-    st = createMoment(kind, lm.user.pos, { ...skillsOf(lm.user), fit: lm.userFit }, lm.user.id % 30 + 1, lm.user.ln, cast.mates, cast.defs, cast.gk, (w.rng ^ (lm.minute * 7919) ^ Math.floor(performance.now())) | 0);
+    st = createMoment(kind, lm.momentPos, { ...skillsOf(lm.user), fit: lm.userFit, flow: lm.flow }, lm.user.id % 30 + 1, lm.user.ln, cast.mates, cast.defs, cast.gk, (w.rng ^ (lm.minute * 7919) ^ Math.floor(performance.now())) | 0, lm.momentCond);
     stKind = kind;
     chip = false;
     doneT = 0;
@@ -108,6 +150,7 @@ export function matchScreen(): HTMLElement {
       case 'text': say(ev.text, ev.important); return false;
       case 'goal':
         refreshScore();
+        if (ev.team === 'home' || ev.team === lm.userSide) audio.roar(); else audio.groan();
         bigFlash(ev.byUser ? 'GOOOL!' : 'GOL!');
         r.confetti(ev.team);
         if (ev.team === 'home' && lm.atm.flareIntensity > 0.3) r.flares('home', 8);
@@ -115,11 +158,17 @@ export function matchScreen(): HTMLElement {
         mode = 'hold'; holdT = 2.2;
         return true;
       case 'flares': r.flares(ev.team); return false;
+      case 'card':
+        if (ev.user) bigFlash(ev.kind === 'Y' ? '🟨 SARI KART' : '🟥 KIRMIZI KART');
+        audio.referee(1);
+        if (ev.team !== lm.userSide || ev.user) audio.whistles();
+        return ev.user;
+      case 'chance': audio.groan(); r.excite = Math.min(1, r.excite + 0.3); return false;
       case 'invader': r.startInvader(); mode = 'hold'; holdT = 6; return true;
-      case 'half': bigFlash('DEVRE ARASI'); mode = 'hold'; holdT = 2.5; homeAtt = !homeAtt; return true;
-      case 'full': endMatch(); return true;
+      case 'half': audio.referee(2, true); bigFlash('DEVRE ARASI'); mode = 'hold'; holdT = 2.5; homeAtt = !homeAtt; return true;
+      case 'full': audio.referee(3, true); endMatch(); return true;
       case 'moment': startMoment(ev.kind); return true;
-      case 'var': varEv = ev; varT = 0; mode = 'var'; controls.replaceChildren(h('button', { class: 'btn small', onclick: () => { varT = 99; } }, 'İncelemeyi geç'), h('div', { class: 'hint' }, 'VAR inceleme yapıyor…')); return true;
+      case 'var': if (ev.decision.overturned) audio.whistles(); varEv = ev; varT = 0; mode = 'var'; controls.replaceChildren(h('button', { class: 'btn small', onclick: () => { varT = 99; } }, 'İncelemeyi geç'), h('div', { class: 'hint' }, 'VAR inceleme yapıyor…')); return true;
     }
   };
   const pump = () => {
@@ -140,7 +189,7 @@ export function matchScreen(): HTMLElement {
         const ev = lm.queue.shift()!;
         if (ev.type === 'moment') {
           const cast = lm.momentCast();
-          const s = createMoment(ev.kind, lm.user.pos, skillsOf(lm.user), 9, lm.user.ln, cast.mates, cast.defs, cast.gk, guard * 131 + 7);
+          const s = createMoment(ev.kind, lm.momentPos, { ...skillsOf(lm.user), flow: lm.flow }, 9, lm.user.ln, cast.mates, cast.defs, cast.gk, guard * 131 + 7, lm.momentCond);
           lm.applyMoment(ev.kind, autoPlay(s));
         } else if (ev.type === 'text' && ev.important) say(ev.text, true);
       }
@@ -159,6 +208,8 @@ export function matchScreen(): HTMLElement {
     setTimeout(() => modal(`${rep.home} ${rep.hg} - ${rep.ag} ${rep.away}`, h('div', null,
       h('p', null, rep.minutes ? `Puanın: ${rep.userRating} · ${rep.userGoals} gol · ${rep.userAssists} asist · ${rep.minutes} dakika` : 'Bu maçta süre almadın.'),
       h('p', { class: 'small muted' }, `Goller: ${rep.scorers.map((s) => `${s.name} ${s.minute}'`).join(', ') || '—'}`),
+      h('p', { class: 'small' }, `xG ${rep.xg?.[0] ?? 0} - ${rep.xg?.[1] ?? 0} · Şut ${rep.shots?.[0] ?? 0}-${rep.shots?.[1] ?? 0}${rep.minutes ? ` · Senin xG'n ${rep.userXg ?? 0}` : ''}${rep.sigGoals ? ` · ✨ ${rep.sigGoals} imza golü` : ''}${rep.userCard ? (rep.userCard === 'Y' ? ' · 🟨' : ' · 🟥') : ''}`),
+      h('p', { class: 'small muted' }, `${rep.conditions ?? ''} · Hakem: ${rep.referee ?? ''}`),
       rep.varLog.length ? h('div', null, h('b', null, 'VAR kararları'), h('ul', { class: 'news' }, rep.varLog.map((v) => h('li', null, `${v.minute}' ${v.onField} → ${v.final}${v.ofr ? ' (monitör)' : ''}`)))) : null,
       h('b', null, '📺 Yorumcular'), rep.pundits.slice(0, 3).map((p) => h('p', { class: 'small' }, h('b', null, p.name), `: “${p.text}”`))),
     [{ label: 'Devam', kind: 'primary', onClick: finishAndLeave }]), 900);
@@ -290,13 +341,14 @@ export function matchScreen(): HTMLElement {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     r.update(dt);
+    audio.update(dt, mode === 'moment' ? Math.min(1, lm.tension + 0.15) : lm.tension, lm.atm.fill > 0.5 && mode !== 'ended');
     phase += dt;
     if (mode === 'hold') {
       holdT -= dt;
       r.drawOverview(phase, homeAtt);
       if (holdT <= 0) { mode = 'flow'; flowControls(); if (pump()) { /* engelleyici olay */ } }
     } else if (mode === 'flow') {
-      acc += dt;
+      acc += side.classList.contains('open') ? 0 : dt; // telefonda saha kenarı açıkken maç duraklar
       r.drawOverview(phase, homeAtt);
       if (acc >= SPEEDS[speed]) {
         acc = 0;
@@ -342,6 +394,6 @@ export function matchScreen(): HTMLElement {
     controls.prepend(h('span', { class: 'small muted' }, `${home.stadium} — `));
     raf = requestAnimationFrame(loop);
   });
-  app.cleanup = () => { cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); };
+  app.cleanup = () => { cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('pointerdown', startAudio); window.removeEventListener('keydown', startAudio); audio.stop(); };
   return root;
 }

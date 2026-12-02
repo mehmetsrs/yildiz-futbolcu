@@ -1,4 +1,4 @@
-import { A, type Player, type Pos } from '../core/types';
+import { A, type Player, type Pos, type SigKey } from '../core/types';
 import { Rng } from '../core/rng';
 import { clamp } from '../core/util';
 
@@ -27,7 +27,11 @@ export interface Ent {
   jump?: number;
 }
 
-export interface Ball { x: number; y: number; z: number; vx: number; vy: number; vz: number; curve: number; owner: Ent | null; kind: 'shot' | 'pass' | 'cross' | 'header' | null; shooter: Ent | null; t: number }
+export interface Ball { x: number; y: number; z: number; vx: number; vy: number; vz: number; curve: number; owner: Ent | null; kind: 'shot' | 'pass' | 'cross' | 'header' | 'loose' | null; shooter: Ent | null; t: number }
+
+/** Hava/zemin koşullarının pozisyona etkisi. */
+export interface MomentCond { friction: number; footing: number; passErr: number; gkSlip: number; wind: { x: number; y: number } }
+export const CALM: MomentCond = { friction: 1, footing: 1, passErr: 0, gkSlip: 0, wind: { x: 0, y: 0 } };
 
 export type Outcome = 'goal' | 'saved' | 'wide' | 'over' | 'post' | 'blocked' | 'tackled' | 'intercepted' | 'offside' | 'cleared' | 'timeout' | 'foulPenalty' | 'foulFreeKick';
 
@@ -44,9 +48,12 @@ export interface MomentResult {
   offsideMarginCm?: number; // gol öncesi pasta gözden kaçan ofsayt (VAR)
   foulSeverity?: number;
   desc: string;
+  xg: number; // kullanıcının bu pozisyondaki şutlarının toplam xG'si
+  mateXg?: number;
+  signature?: boolean; // gol imza hareketiyle geldi
 }
 
-export interface UserSkills { pace: number; dribbling: number; passing: number; shooting: number; heading: number; technique: number; composure: number; strength: number; stamina: number; form: number; fit: number; morale: number }
+export interface UserSkills { pace: number; dribbling: number; passing: number; shooting: number; heading: number; technique: number; composure: number; strength: number; stamina: number; form: number; fit: number; morale: number; sig?: SigKey; flow?: number }
 
 export interface MomentState {
   kind: MomentKind;
@@ -61,7 +68,12 @@ export interface MomentState {
   moveTarget: { x: number; y: number } | null;
   keyVel: { x: number; y: number };
   done: MomentResult | null;
-  stats: { shots: number; onTarget: number; dribblesWon: number; passes: number };
+  stats: { shots: number; onTarget: number; dribblesWon: number; passes: number; xg: number; mateXg: number };
+  cond: MomentCond;
+  burst: number; // çalım sonrası hız patlaması (sn)
+  sigShot: boolean; // son şut imza hareketine uyuyor
+  sigPass: boolean; // son pas imza (uzun pas) hareketi
+  spilled: boolean;
   pendingOffside: number | null; // cm
   lastPasser: 'user' | 'mate' | null;
   lastPasserMate?: number;
@@ -81,7 +93,7 @@ export function skillsOf(p: Player): UserSkills {
   const a = p.a;
   return {
     pace: a[A.pace], dribbling: a[A.dribbling], passing: a[A.passing], shooting: a[A.shooting], heading: a[A.heading],
-    technique: a[A.technique], composure: a[A.composure], strength: a[A.strength], stamina: a[A.stamina], form: p.form, fit: p.fit, morale: p.morale,
+    technique: a[A.technique], composure: a[A.composure], strength: a[A.strength], stamina: a[A.stamina], form: p.form, fit: p.fit, morale: p.morale, sig: p.sig,
   };
 }
 
@@ -93,14 +105,15 @@ export interface MateInfo { id: number; num: number; name: string; ovr: number; 
 export interface DefInfo { num: number; name: string; ovr: number }
 
 /** Kullanıcının pozisyonuna göre senaryo üretir. */
-export function createMoment(kind: MomentKind, pos: Pos, sk: UserSkills, userNum: number, userName: string, mates: MateInfo[], defs: DefInfo[], gk: DefInfo, seed: number): MomentState {
+export function createMoment(kind: MomentKind, pos: Pos, sk: UserSkills, userNum: number, userName: string, mates: MateInfo[], defs: DefInfo[], gk: DefInfo, seed: number, cond: MomentCond = CALM): MomentState {
   const rng = new Rng(seed);
   const user = ent(-1, 34, 25, 'att', userNum, userName, 0);
   user.speed = 5 + sk.pace / 100 * 3.6;
   const st: MomentState = {
     kind, t: 0, user, mates: [], defs: [], gk: ent(-2, GOAL_C, 1, 'gk', gk.num, gk.name, gk.ovr), sk, gkSkill: gk.ovr,
     ball: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, curve: 0, owner: user, kind: null, shooter: null, t: 0 },
-    moveTarget: null, keyVel: { x: 0, y: 0 }, done: null, stats: { shots: 0, onTarget: 0, dribblesWon: 0, passes: 0 },
+    moveTarget: null, keyVel: { x: 0, y: 0 }, done: null, stats: { shots: 0, onTarget: 0, dribblesWon: 0, passes: 0, xg: 0, mateXg: 0 },
+    cond, burst: 0, sigShot: false, sigPass: false, spilled: false,
     pendingOffside: null, lastPasser: null, mateHoldT: 0, returnRequested: false, headerAim: { x: GOAL_C + (rng.chance(0.5) ? -2.6 : 2.6), z: 0.6 },
     message: '', messageT: 0, rng, keeperDive: 0, timeLimit: 14, trail: [], shake: 0,
   };
@@ -193,6 +206,20 @@ function end(st: MomentState, outcome: Outcome, desc: string, extra: Partial<Mom
   say(st, desc);
 }
 
+// ------------------------------------------------------------------ xG
+/** Beklenen gol: mesafe + görüş açısı (+ baskı, kafa, duran top). */
+export function shotXg(x: number, y: number, kind: MomentKind | 'headerShot', pressure: number): number {
+  if (kind === 'penalty') return 0.76;
+  const yy = Math.max(0.5, y);
+  const d = Math.hypot(x - GOAL_C, yy);
+  const ang = Math.abs(Math.atan2(GOAL_R - x, yy) - Math.atan2(GOAL_L - x, yy));
+  if (kind === 'freekick') return Math.round(Math.max(0.02, 0.03 + Math.max(0, 30 - d) * 0.004) * 100) / 100;
+  let xg = 1 / (1 + Math.exp(-(-1.1 + 1.9 * ang - 0.1 * d)));
+  if (kind === 'headerShot') xg *= 0.6;
+  xg *= 1 - pressure * 0.3;
+  return Math.round(clamp(xg, 0.01, 0.95) * 100) / 100;
+}
+
 // ------------------------------------------------------------------ AKSİYONLAR
 export interface ShotInput { dirX: number; dirY: number; power: number; curve: number; chip: boolean }
 
@@ -208,10 +235,25 @@ export function userShoot(st: MomentState, inp: ShotInput): boolean {
   const press = st.defs.reduce((m, d) => Math.min(m, Math.hypot(d.x - st.user.x, d.y - st.user.y)), 99);
   const pressure = press < 1.5 ? 1 : press < 3 ? 0.5 : 0;
   const fatigue = clamp((60 - sk.fit) / 60, 0, 1);
-  const sd = (0.012 + (1 - skill * formMul) * 0.085 + pressure * 0.03 + fatigue * 0.03) * (0.6 + inp.power * 0.6) * (st.kind === 'penalty' ? 0.7 : 1);
+  const dist = Math.hypot(b.x - GOAL_C, b.y);
+  const inBox = b.y < 16.5 && Math.abs(b.x - GOAL_C) < 20.16;
+  // imza hareketi / akış (flow) çarpanları
+  const sig = sk.sig;
+  let sigMul = 1;
+  st.sigShot = false;
+  if (sig === 'plase' && !inBox && Math.abs(inp.curve) > 0.2 && st.kind === 'open') { sigMul = 0.75; st.sigShot = true; }
+  if (sig === 'bitirici' && inBox && st.kind === 'open') { sigMul = 0.72; st.sigShot = true; }
+  if (sig === 'roket' && dist > 20 && inp.power > 0.7 && st.kind === 'open') { sigMul = 0.85; st.sigShot = true; }
+  if (sig === 'penalti' && st.kind === 'penalty') { sigMul = 0.5; st.sigShot = true; }
+  if (sig === 'frikik' && st.kind === 'freekick') { sigMul = 0.7; st.sigShot = true; }
+  if (sig === 'calim' && st.stats.dribblesWon > 0 && st.kind === 'open') st.sigShot = true;
+  const flow = sk.flow ?? 0;
+  const flowMul = flow >= 50 ? 0.82 : flow <= -40 ? 1.25 - (sk.composure - 50) / 400 : 1;
+  const sd = ((0.012 + (1 - skill * formMul) * 0.085 + pressure * 0.03 + fatigue * 0.03) * (0.6 + inp.power * 0.6) * (st.kind === 'penalty' ? 0.7 : 1) + st.cond.passErr * 0.4) * sigMul * flowMul;
   const ang = Math.atan2(inp.dirY, inp.dirX) + st.rng.normal(0, sd);
   const pw = clamp(inp.power, 0.12, 1);
-  let speed = (13 + pw * 21) * (0.78 + sk.shooting / 450);
+  let speed = (13 + pw * 21) * (0.78 + sk.shooting / 450) * (sig === 'roket' && pw > 0.75 ? 1.08 : 1);
+  st.stats.xg = Math.round((st.stats.xg + shotXg(b.x, b.y, st.spilled ? 'open' : st.kind, pressure)) * 100) / 100;
   let vz = 1.2 + pw * 4.6 + st.rng.normal(0, 0.7 + (1 - skill) * 1.2) * pw;
   if (inp.chip) { speed *= 0.55; vz = 6 + pw * 2.8; }
   if (st.kind === 'penalty') vz = clamp(vz * 0.55, 0.2, 4.2);
@@ -222,7 +264,7 @@ export function userShoot(st: MomentState, inp: ShotInput): boolean {
   b.vx = Math.cos(ang) * speed;
   b.vy = Math.sin(ang) * speed;
   b.vz = vz;
-  b.curve = clamp(inp.curve, -1, 1) * (3 + sk.technique / 100 * 9);
+  b.curve = clamp(inp.curve, -1, 1) * (3 + sk.technique / 100 * 9) * (sig === 'plase' ? 1.2 : 1);
   b.t = 0;
   st.stats.shots++;
   st.trail = [];
@@ -236,6 +278,7 @@ function shootFrom(st: MomentState, shooter: Ent, skill: number): void {
   const corner = st.gk.x > GOAL_C ? GOAL_L + 0.7 : GOAL_R - 0.7;
   const ang = Math.atan2(0 - b.y, corner - b.x) + st.rng.normal(0, 0.03 + (1 - skill / 100) * 0.09);
   const speed = 18 + skill / 100 * 10;
+  st.stats.mateXg = Math.round((st.stats.mateXg + shotXg(b.x, b.y, 'open', 0.3)) * 100) / 100;
   b.owner = null; b.kind = 'shot'; b.shooter = shooter;
   b.vx = Math.cos(ang) * speed; b.vy = Math.sin(ang) * speed; b.vz = 1 + st.rng.range(0, 3.2); b.curve = st.rng.range(-3, 3); b.t = 0;
   st.trail = [];
@@ -254,7 +297,8 @@ export function userPass(st: MomentState, mateIdx: number): boolean {
     if (flagged) { end(st, 'offside', `Yan hakem bayrağı kaldırdı: ${m.name} ofsaytta.`); return true; }
     st.pendingOffside = cm;
   } else st.pendingOffside = null;
-  launchPass(st, st.user, m, st.sk.passing);
+  st.sigPass = st.sk.sig === 'uzunpas' && Math.hypot(m.x - b.x, m.y - b.y) > 18;
+  launchPass(st, st.user, m, st.sk.passing + (st.sigPass ? 12 : 0));
   st.stats.passes++;
   st.lastPasser = 'user';
   return true;
@@ -267,7 +311,7 @@ function launchPass(st: MomentState, from: Ent, to: Ent, passing: number): void 
   const ty = to.y + to.vy * lead;
   const dist = Math.hypot(tx - b.x, ty - b.y);
   const speed = clamp(10 + dist * 0.55, 11, 24);
-  const err = st.rng.normal(0, 0.02 + (1 - passing / 100) * 0.07);
+  const err = st.rng.normal(0, 0.02 + (1 - Math.min(99, passing) / 100) * 0.07 + st.cond.passErr);
   const ang = Math.atan2(ty - b.y, tx - b.x) + err;
   const blocked = st.defs.some((d) => segDist(d.x, d.y, b.x, b.y, tx, ty) < 1.1);
   b.owner = null; b.kind = 'pass'; b.shooter = from;
@@ -281,7 +325,7 @@ export function requestReturn(st: MomentState): void {
 }
 
 export function setMoveTarget(st: MomentState, x: number, y: number): void {
-  if (st.kind === 'penalty' || st.kind === 'freekick') return;
+  if ((st.kind === 'penalty' || st.kind === 'freekick') && st.ball.kind !== 'loose' && st.ball.owner !== st.user) return;
   st.moveTarget = { x: clamp(x, 0.5, 67.5), y: clamp(y, 0.5, 46) };
 }
 
@@ -319,8 +363,9 @@ export function step(st: MomentState, dt: number): void {
   const u = st.user;
   // --- kullanıcı hareketi
   const fatigue = 0.75 + st.sk.fit / 400;
-  const uSpeed = u.speed * fatigue * (b.owner === u ? 0.86 : 1);
-  if (st.kind === 'open' || st.kind === 'header') {
+  st.burst = Math.max(0, st.burst - dt);
+  const uSpeed = u.speed * fatigue * (b.owner === u ? 0.86 : 1) * st.cond.footing * (st.burst > 0 ? 1.18 : 1);
+  if (st.kind === 'open' || st.kind === 'header' || st.spilled) {
     if (st.keyVel.x || st.keyVel.y) {
       const L = Math.hypot(st.keyVel.x, st.keyVel.y);
       u.vx = (st.keyVel.x / L) * uSpeed; u.vy = (st.keyVel.y / L) * uSpeed;
@@ -359,6 +404,7 @@ export function step(st: MomentState, dt: number): void {
       continue;
     }
     if (d.stun > 0) { d.stun -= dt; continue; }
+    d.speed = (5.2 + d.skill / 100 * 2.6) * st.cond.footing;
     if (st.kind === 'header') {
       if (d.runTo && b.kind === 'cross') moveToward(d, b.x + b.vx * 0.25, b.y + b.vy * 0.25, d.speed * 0.8, dt);
       continue;
@@ -380,7 +426,12 @@ export function step(st: MomentState, dt: number): void {
   }
   // --- kaleci
   const gk = st.gk;
-  if (b.kind !== 'shot') {
+  if (b.kind === 'loose') {
+    moveToward(gk, b.x, b.y, 3.2, dt);
+    for (const m of st.mates) moveToward(m, b.x, b.y, m.speed * 0.8, dt);
+    const d0 = st.defs.find((d) => d.stun <= 0);
+    if (d0) moveToward(d0, b.x, b.y, d0.speed * 0.75, dt);
+  } else if (b.kind !== 'shot') {
     if (st.kind !== 'penalty') {
       const ang = Math.atan2(b.x - GOAL_C, Math.max(1, b.y));
       const out = clamp(b.y * 0.09, 0.8, 3.2);
@@ -399,7 +450,7 @@ function tackle(st: MomentState, d: Ent): void {
   const sk = st.sk;
   const u = st.user;
   const moving = Math.hypot(u.vx, u.vy) > 2;
-  const pWin = clamp(0.34 + (d.skill - sk.dribbling) / 110 - (moving ? 0.06 : -0.08) + (sk.strength - 60) / -400, 0.08, 0.85);
+  const pWin = clamp(0.34 + (d.skill - sk.dribbling) / 110 - (moving ? 0.06 : -0.08) + (sk.strength - 60) / -400 - (sk.sig === 'calim' ? 0.08 : 0) - (sk.flow ?? 0) / 1000 + (st.cond.footing < 0.9 ? 0.03 : 0), 0.08, 0.85);
   const r = st.rng.next();
   if (r < pWin) {
     const foul = st.rng.chance(0.16 + (60 - d.skill) / 300);
@@ -413,6 +464,7 @@ function tackle(st: MomentState, d: Ent): void {
     d.vx = 0; d.vy = 0;
     st.stats.dribblesWon++;
     st.shake = 0.3;
+    if (sk.sig === 'calim') st.burst = 0.9;
     say(st, `${d.name} çalımla geçildi!`);
   }
 }
@@ -444,19 +496,22 @@ function flight(st: MomentState, dt: number): void {
     const k = b.curve * Math.exp(-b.t * 1.1) * dt;
     b.vx += nx * k; b.vy += ny * k;
   }
+  if (b.z > 0.4) { b.vx += st.cond.wind.x * dt; b.vy += st.cond.wind.y * dt; }
   b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
-  const dip = b.kind === 'shot' && st.kind === 'freekick' && b.t > 0.32 ? 1 + st.sk.technique / 100 * 1.1 : 1;
+  const dip = b.kind === 'shot' && st.kind === 'freekick' && b.t > 0.32 ? (1 + st.sk.technique / 100 * 1.1) * (st.sk.sig === 'frikik' ? 1.25 : 1) : 1;
   b.vz -= 9.81 * dip * dt;
   b.t += dt;
   if (b.z <= 0) {
     b.z = 0;
     if (b.vz < -2) b.vz = -b.vz * 0.45; else b.vz = 0;
-    b.vx *= 0.97; b.vy *= 0.97;
+    const fr = 1 - 0.03 * st.cond.friction;
+    b.vx *= fr; b.vy *= fr;
   }
-  const drag = b.z > 0 ? 0.997 : 0.993;
+  const drag = b.z > 0 ? 0.997 : 1 - 0.007 * st.cond.friction;
   b.vx *= Math.pow(drag, dt * 60); b.vy *= Math.pow(drag, dt * 60);
   if (st.trail.length > 40) st.trail.shift();
   st.trail.push({ x: b.x, y: b.y, z: b.z });
+  if (b.kind === 'loose') return looseLogic(st);
   if (b.kind === 'cross') return crossLogic(st);
   if (b.kind === 'pass') return passLogic(st);
   if (b.kind === 'shot' || b.kind === 'header') return shotLogic(st);
@@ -494,7 +549,8 @@ function passLogic(st: MomentState): void {
 function crossLogic(st: MomentState): void {
   const b = st.ball;
   const u = st.user;
-  const reach = 0.9 + st.sk.heading / 100 * 0.9;
+  const kafaSig = st.sk.sig === 'kafa';
+  const reach = 0.9 + st.sk.heading / 100 * 0.9 + (kafaSig ? 0.25 : 0);
   const du = Math.hypot(u.x - b.x, u.y - b.y);
   if (b.z > 1.0 && b.z < 1.6 + st.sk.heading / 100 + 0.5 && du < reach) {
     // savunmacı da yakınsa ikili mücadele
@@ -506,7 +562,9 @@ function crossLogic(st: MomentState): void {
     }
     const aim = st.headerAim;
     const skill = st.sk.heading / 100;
-    const ang = Math.atan2(0 - b.y, aim.x - b.x) + st.rng.normal(0, 0.04 + (1 - skill) * 0.12);
+    const ang = Math.atan2(0 - b.y, aim.x - b.x) + st.rng.normal(0, (0.04 + (1 - skill) * 0.12) * (kafaSig ? 0.75 : 1) + st.cond.passErr * 0.3);
+    st.sigShot = kafaSig;
+    st.stats.xg = Math.round((st.stats.xg + shotXg(b.x, b.y, 'headerShot', dd < 1.5 ? 1 : 0)) * 100) / 100;
     const speed = 9 + skill * 9;
     b.kind = 'header'; b.shooter = u; b.t = 0;
     b.vx = Math.cos(ang) * speed; b.vy = Math.sin(ang) * speed;
@@ -532,6 +590,7 @@ function shotLogic(st: MomentState): void {
       scorerMate: goal && !userShot ? b.shooter?.id : undefined,
       assistMate: assist === 'mate' ? st.lastPasserMate : undefined,
       offsideMarginCm: goal && st.pendingOffside != null ? st.pendingOffside : undefined,
+      signature: goal ? (userShot ? st.sigShot : st.lastPasser === 'user' && st.sigPass) : false,
       ...extra,
     });
     if (goal) st.shake = 1;
@@ -560,6 +619,15 @@ function shotLogic(st: MomentState): void {
     const pSave = clamp(0.42 + st.gkSkill / 200 - speed / 60 - (dxy / reach) * 0.35 + (st.kind === 'penalty' ? -0.1 : 0) + (b.kind === 'header' ? 0.12 : 0), 0.04, 0.95);
     if (st.rng.chance(pSave)) {
       if (b.y > 0 && b.x > GOAL_L && b.x < GOAL_R) st.stats.onTarget += userShot ? 1 : 0;
+      const pSpill = clamp(st.cond.gkSlip * 1.6 + 0.05 + speed / 300 - st.gkSkill / 400, 0.02, 0.45);
+      if (!st.spilled && st.kind !== 'penalty' && st.rng.chance(pSpill)) {
+        st.spilled = true;
+        b.kind = 'loose'; b.t = 0;
+        b.vx = st.rng.range(-3, 3); b.vy = st.rng.range(2.5, 5); b.vz = 0.6;
+        st.shake = 0.4;
+        say(st, `${gk.name} topu tutamadı! Top sekti — dönen topa koş!`);
+        return;
+      }
       b.vx *= -0.25; b.vy = Math.abs(b.vy) * 0.3; b.vz = 1.5;
       finish('saved', `${gk.name} gole izin vermiyor! Harika kurtarış.`);
       return;
@@ -589,6 +657,28 @@ function shotLogic(st: MomentState): void {
   }
 }
 
+/** Kalecinin elinden kaçan top: ilk ulaşan kazanır. */
+function looseLogic(st: MomentState): void {
+  const b = st.ball;
+  if (st.done) return;
+  const u = st.user;
+  if (Math.hypot(u.x - b.x, u.y - b.y) < 1.3 && b.z < 1.2) {
+    b.owner = u; b.kind = null; b.vx = b.vy = b.vz = 0;
+    st.pendingOffside = null; st.lastPasser = null;
+    st.timeLimit = st.t + 3.5;
+    say(st, 'Dönen top sende! Hemen bitir!');
+    return;
+  }
+  for (const m of st.mates) {
+    if (Math.hypot(m.x - b.x, m.y - b.y) < 1.2) { shootFrom(st, m, m.skill); st.lastPasser = null; return; }
+  }
+  for (const d of st.defs) {
+    if (d.stun <= 0 && Math.hypot(d.x - b.x, d.y - b.y) < 1.2) { end(st, 'cleared', `${d.name} dönen topu uzaklaştırdı.`); return; }
+  }
+  if (Math.hypot(st.gk.x - b.x, st.gk.y - b.y) < 1 && b.t > 0.5) { end(st, 'saved', `${st.gk.name} ikinci hamlede topu kontrol etti.`); return; }
+  if (b.t > 2.4) end(st, 'saved', `${st.gk.name} son anda topu kucakladı.`);
+}
+
 /** Kullanıcı yoksa (YZ) anı hızlıca sonuçlandırma — test ve otomatik oynatma için. */
 export function autoPlay(st: MomentState, maxT = 12): MomentResult {
   const dt = 1 / 60;
@@ -598,7 +688,9 @@ export function autoPlay(st: MomentState, maxT = 12): MomentResult {
       const b = st.ball;
       const tLand = (b.vz + Math.sqrt(Math.max(0, b.vz * b.vz + 2 * 9.81 * (b.z - 1.7)))) / 9.81;
       setMoveTarget(st, b.x + b.vx * tLand, b.y + b.vy * tLand);
-    } else if (!shot && (st.ball.owner === st.user || (st.kind !== 'open' && st.kind !== 'header'))) {
+    } else if (st.ball.kind === 'loose') {
+      setMoveTarget(st, st.ball.x, st.ball.y);
+    } else if ((!shot && (st.ball.owner === st.user || (st.kind !== 'open' && st.kind !== 'header'))) || (shot && st.ball.owner === st.user)) {
       if (st.kind === 'open' && st.user.y > 17) setMoveTarget(st, GOAL_C, 12);
       else {
         const tx = GOAL_C + (st.rng.chance(0.5) ? -2.6 : 2.6);

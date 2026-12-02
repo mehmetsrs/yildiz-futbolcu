@@ -9,6 +9,7 @@ import { userFixture, playWeek, isSeasonOver } from '../../engine/season';
 import { TRAINING, LIFESTYLE, EVENTS, CAT_TR, lifestyleOf, attendEvent, type LifestyleCat, train, rest, pressActivity, teamBonding, buyLifestyle, sellLifestyle, acceptOffer, rejectOffer, acceptSponsor, rejectSponsor, terminateContract } from '../../engine/career';
 import { skipTraining } from '../../engine/drama';
 import { matchImportance } from '../../engine/atmosphere';
+import { SIGS, userSetPieceRank, captainOf } from '../../engine/identity';
 import { saveWorld, exportFile } from '../../storage/saves';
 import { Rng } from '../../core/rng';
 import { matchScreen } from './match';
@@ -61,8 +62,9 @@ function home(w: World): HTMLElement {
         h('span', null, home.name), h('span', { class: 'muted' }, 'vs'), h('span', null, away.name)),
       h('div', { style: 'text-align:center' }, imp.tags.map((t) => badge(t, t === 'DERBİ' ? 'red' : 'gold')), badge(`🏟️ ${home.stadium} (${home.cap.toLocaleString('tr-TR')})`)),
       p.inj ? h('p', { class: 'muted' }, `Sakatsın: ${p.inj.name} — ${p.inj.weeks} hafta.`) : null,
+      (p.susp ?? 0) > 0 ? h('p', null, badge(`🟥 Cezalısın: ${p.susp} maç`, 'red')) : (p.yc ?? 0) === 3 ? h('p', null, badge('🟨 3 sarı kartın var — bir sarı daha cezalı duruma düşürür', 'gold')) : null,
       h('div', { class: 'row', style: 'justify-content:center;margin-top:10px' },
-        h('button', { class: 'btn primary', onclick: () => show(matchScreen) }, p.inj ? '📺 Maçı İzle' : '⚽ Maça Çık'),
+        h('button', { class: 'btn primary', onclick: () => show(matchScreen) }, p.inj || (p.susp ?? 0) > 0 ? '📺 Maçı İzle' : '⚽ Maça Çık'),
         h('button', { class: 'btn', onclick: () => { playWeek(w); afterWeek(); } }, '⏩ Simüle Et')));
   } else {
     matchCard = h('div', { class: 'card' }, h('h3', null, `Hafta ${w.week}`), h('p', { class: 'muted' }, club ? 'Bu hafta takımının maçı yok.' : 'Kulübün yok. Transfer sekmesindeki teklifleri değerlendir.'),
@@ -112,6 +114,7 @@ function player(w: World): HTMLElement {
       h('div', { class: 'small muted' }, `${POS_TR[p.pos]} · ${p.age} yaş · ${p.nat} · Değer ${money(p.value)} · Maaş ${money(p.wage)}/hafta · Sözleşme ${p.contract}`),
       p.inj ? h('p', null, badge(`Sakat: ${p.inj.name} (${p.inj.weeks} hf)`, 'red')) : null,
       h('div', { class: 'attr-grid' }, ATTRS.map((k, i) => (p.pos !== 'GK' && k === 'goalkeeping' ? null : bar(`${ATTR_TR[k]} ${w.user.xp[i] > 0.05 ? `(+${Math.round(w.user.xp[i] * 100)}%)` : ''}`, p.a[i], 99))))),
+    identity(w),
     h('div', { class: 'card' }, h('h3', null, 'Bu sezon'),
       h('table', null, h('tr', null, ['Maç', 'Gol', 'Asist', 'Ort.', 'Sarı', 'Kırmızı'].map((t) => h('th', null, t))),
         h('tr', null, [p.s.apps, p.s.goals, p.s.assists, avg, p.s.yel, p.s.red].map((v) => h('td', null, v)))),
@@ -122,6 +125,23 @@ function player(w: World): HTMLElement {
     h('div', { class: 'card scroll-x' }, h('h3', null, 'Sezon Geçmişi'),
       h('table', null, h('tr', null, ['Sezon', 'Kulüp', 'Lig', 'M', 'G', 'A', 'Ort', 'GEN'].map((t) => h('th', null, t))),
         w.user.history.map((r) => h('tr', null, [r.season, r.club, r.league, r.apps, r.goals, r.assists, r.avg.toFixed(2), r.ovr].map((v) => h('td', null, v)))))));
+}
+
+function identity(w: World): HTMLElement {
+  const p = userPlayer(w);
+  const club = userClub(w);
+  const sig = p.sig ? SIGS[p.sig] : null;
+  const cap = club ? captainOf(w, club) : null;
+  const rank = (k: 'pen' | 'fk' | 'corner') => { const r = userSetPieceRank(w, k); return r ? `${r}. sırada` : '—'; };
+  return h('div', { class: 'card' }, h('h3', null, 'Oyuncu Kimliği'),
+    sig ? h('div', { class: 'sig-card' }, h('span', { class: 'ico' }, sig.icon), h('div', null, h('b', null, `İmza hareketi: ${sig.label}`), h('div', { class: 'small muted' }, sig.desc), h('div', { class: 'small' }, `İmza golleri: ${w.user.sigGoals ?? 0}`))) : null,
+    h('table', { style: 'margin-top:10px' },
+      h('tr', null, h('td', null, '© Kaptanlık'), h('td', null, w.user.captain ? badge('Takım kaptanısın', 'gold') : `Kaptan: ${cap ? `${cap.fn} ${cap.ln}` : '—'}`)),
+      h('tr', null, h('td', null, '🎯 Penaltı'), h('td', null, rank('pen'))),
+      h('tr', null, h('td', null, '🌀 Serbest vuruş'), h('td', null, rank('fk'))),
+      h('tr', null, h('td', null, '🚩 Korner'), h('td', null, rank('corner'))),
+      h('tr', null, h('td', null, '🟨 Ceza sayacı'), h('td', null, `${p.yc ?? 0}/4 sarı${(p.susp ?? 0) > 0 ? ` · ${p.susp} maç ceza` : ''}`))),
+    h('p', { class: 'small muted' }, 'Duran top sırası hocanın güveni, özelliklerin, imza hareketin ve kaptanlıkla belirlenir. Kaptan, hakemle konuşurken daha az kart riski taşır.'));
 }
 
 // ------------------------------------------------------------------ LİG
@@ -234,6 +254,13 @@ function media(w: World): HTMLElement {
     r ? h('div', { class: 'card' }, h('h3', null, `Son Maç: ${r.home} ${r.hg}-${r.ag} ${r.away}`),
       h('div', { class: 'small muted' }, `${r.attendance.toLocaleString('tr-TR')} seyirci · ${r.tags.join(' · ')}`),
       h('p', null, r.minutes ? `Puanın ${r.userRating} · ${r.userGoals} gol · ${r.userAssists} asist · ${r.userShots} şut (${r.userOnTarget} isabet) · ${r.minutes} dk` : 'Bu maçta forma giymedin.'),
+      r.xg ? h('table', null,
+        h('tr', null, h('th', null, ''), h('th', null, r.home), h('th', null, r.away)),
+        h('tr', null, h('td', null, 'xG'), h('td', null, r.xg[0].toFixed(2)), h('td', null, r.xg[1].toFixed(2))),
+        h('tr', null, h('td', null, 'Şut'), h('td', null, r.shots?.[0] ?? 0), h('td', null, r.shots?.[1] ?? 0))) : null,
+      r.minutes && r.userXg != null ? h('div', { class: 'small' }, `Senin xG'n: ${r.userXg} · Gol: ${r.userGoals}${r.userGoals > r.userXg + 0.5 ? ' (beklentinin üstünde bitiricilik!)' : r.userXg > r.userGoals + 0.6 ? ' (fırsatları değerlendiremedin)' : ''}${r.flowPeak && r.flowPeak >= 50 ? ' · 🔥 Akışa girdin' : ''}${r.sigGoals ? ` · ✨ ${r.sigGoals} imza golü` : ''}`) : null,
+      r.conditions ? h('div', { class: 'small muted' }, `${r.conditions} · Hakem: ${r.referee}`) : null,
+      r.tactics?.length ? h('div', { class: 'small muted' }, `Saha kenarı: ${r.tactics.join(' · ')}`) : null,
       h('h3', null, '📺 Stüdyo Yorumları'), r.pundits.map((pd) => h('div', { class: 'pundit' }, h('div', { class: 'av' }, pd.name.split(' ').map((x) => x[0]).join('')), h('div', null, h('b', null, pd.name), h('div', { class: 'small muted' }, pd.role), h('div', null, `“${pd.text}”`)))),
       r.varLog.length ? h('div', null, h('h3', { style: 'margin-top:12px' }, '🖥️ VAR Özeti'), h('table', null, r.varLog.map((v) => h('tr', null, h('td', null, `${v.minute}'`), h('td', null, v.onField, ' → ', h('b', null, v.final)), h('td', null, v.ofr ? badge('Monitör', 'gold') : badge('AVAR')))))) : null) : null,
     h('div', { style: 'display:grid;gap:10px' }, h('h3', null, '📰 Gazete Manşetleri'), w.media.slice(0, 14).map(paper)));

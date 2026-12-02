@@ -6,8 +6,10 @@ import { makePlayer, parseReal, SQUAD_TEMPLATE, nationalityFor, randomAge } from
 import { clubTargetOvr, ovrFor, marketValue, weeklyWage } from './ratings';
 import { newLeagueState } from './fixtures';
 import { newStaff } from './drama';
+import { makeReferees } from './referee';
+import { assignSignatures, SIG_FOR_ARCHETYPE } from './identity';
 
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 export const START_SEASON = 2026;
 
 export type Archetype = 'bitirici' | 'kanat' | 'oyunkurucu' | 'fizik' | 'savunmaci';
@@ -84,6 +86,7 @@ export function generateWorld(nc: NewCareer): World {
   const bonus = ARCHETYPES[nc.archetype].bonus;
   for (const k in bonus) up.a[A[k as keyof typeof A]] = clamp(up.a[A[k as keyof typeof A]] + bonus[k as keyof typeof bonus]!, 1, 99);
   up.user = true;
+  up.sig = SIG_FOR_ARCHETYPE[nc.archetype];
   up.pot = { kolay: 96, normal: 92, zor: 88 }[nc.difficulty ?? "normal"];
   const uo = ovrFor(up.a, up.pos);
   up.value = marketValue(uo, 17, 90);
@@ -105,10 +108,12 @@ export function generateWorld(nc: NewCareer): World {
     retired: false, loanFrom: null, unpaidOwed: 0, skipped: 0, difficulty: nc.difficulty ?? 'normal',
   };
   const maxWeek = Math.max(...Object.values(ls).map((s) => s.rounds));
-  return {
+  const world: World = {
     version: SAVE_VERSION, seed, rng: rng.s, season, week: 1, maxWeek, players, clubs, leagues, ls, nextId,
-    freeAgents: [], archive: [], honours: [], media: [], user,
+    freeAgents: [], archive: [], honours: [], media: [], refs: makeReferees(seed), user,
   };
+  assignSignatures(world);
+  return world;
 }
 
 export const userPlayer = (w: World) => w.players[w.user.playerId];

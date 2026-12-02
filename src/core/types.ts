@@ -41,6 +41,24 @@ export interface Player {
   c: StatLine; // kariyer
   trophies: string[];
   user?: boolean;
+  sig?: SigKey; // imza hareketi
+  susp?: number; // kalan ceza (maç)
+  yc?: number; // ceza sayacındaki sarı kart (4'te 1 maç)
+}
+
+/** İmza hareketleri — oyuncunun sahadaki karakter kimliği. */
+export type SigKey = 'plase' | 'kafa' | 'penalti' | 'uzunpas' | 'frikik' | 'calim' | 'bitirici' | 'roket';
+
+export interface Referee {
+  id: string;
+  name: string;
+  country: string;
+  rating: number; // kalite 40-95 (üst lig hakemleri yüksek)
+  strict: number; // 0-1 kart eğilimi
+  advantage: number; // 0-1 avantaj uygulama
+  penBrave: number; // 0-1 penaltı vermeye cesaret
+  pressure: number; // 0-1 büyük maç / ev sahibi baskısından etkilenme
+  apps: number; yel: number; red: number; pens: number; errors: number;
 }
 
 export interface Club {
@@ -122,6 +140,15 @@ export interface MatchReport {
   pundits: Pundit[];
   attendance: number;
   tags: string[];
+  xg?: [number, number];
+  shots?: [number, number];
+  userXg?: number;
+  referee?: string;
+  conditions?: string;
+  userCard?: 'Y' | 'R' | null;
+  flowPeak?: number;
+  sigGoals?: number;
+  tactics?: string[];
 }
 
 export interface CareerUser {
@@ -146,6 +173,8 @@ export interface CareerUser {
   unpaidOwed: number; // kulübün sana borcu (€)
   skipped: number; // asılan antrenman sayısı (sezon)
   difficulty: 'kolay' | 'normal' | 'zor';
+  captain?: boolean;
+  sigGoals?: number; // kariyer boyunca imza hareketiyle atılan gol
 }
 
 export interface World {
@@ -164,6 +193,7 @@ export interface World {
   archive: RetiredRecord[];
   honours: { season: string; league: string; club: string }[];
   media: Headline[];
+  refs?: Referee[];
   user: CareerUser;
 }
 

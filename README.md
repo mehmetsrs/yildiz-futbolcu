@@ -7,7 +7,7 @@ mevcut oyunun kopyası değildir.)
 ```bash
 npm install        # yalnızca geliştirme araçları (çalışma zamanı bağımlılığı YOK)
 npm run dev        # geliştirme sunucusu
-npm test           # 18 birim/entegrasyon testi (motor, maç, VAR, kayıt, denge)
+npm test           # 34 birim/entegrasyon testi (motor, maç, VAR, kayıt, denge, Aşama 2)
 npm run build      # dist/ — statik, çevrimdışı PWA (Service Worker dahil)
 ```
 
@@ -75,9 +75,26 @@ yorumcularında (eski hakem yorumcu) özetlenir.
 - Transfer/kiralık/sözleşme yenileme teklifleri, YZ transferleri, sezon sonu raporu, emeklilik ve kariyer özeti.
 - 5 kariyer slotu, otomatik kayıt, yedek kopya, JSON dosyasına aktar/içe al.
 
+## 6b. Aşama 2 — tamamlandı (v2)
+- **Hava & zemin** (`engine/conditions.ts`): iklim bölgesi (Erzurum/Kars soğuk, Karadeniz yağışlı, Antalya sıcak; Avrupa iklimleri) + takvim ayı →
+  açık/bulutlu/yağmur/sağanak/kar/sis, ıslak/ağır/çamur/karlı/donmuş zemin, rüzgâr, gündüz/akşam/gece. Top fiziği (rüzgâr sürüklenmesi, zemin sürtünmesi),
+  pas hatası, oyuncu hızı, yorgunluk, sakatlık riski ve gol beklentisi değişir; ıslak zeminde kaleci topu sektirebilir → **dönen top** pozisyonu.
+  Ekranda yağmur, kar, sis, gece projektörleri, çamur/kar aşınması, karda turuncu top ve mavi çizgiler.
+- **Hakemler & disiplin** (`engine/referee.ts`): ülke başına kurgusal hakem havuzu (kalite, kartçılık, avantaj, penaltı cesareti, baskı);
+  önemli maça iyi hakem. Her 4. sarıda 1 maç, kırmızıda 1–3 maç ceza; cezalı oyuncu kadroya giremez. **Hakeme itiraz** (kaptan daha az risk),
+  tartışmalı maç sonrası Hakem Kurulu açıklamaları.
+- **xG**: her şut için mesafe/açı/baskı tabanlı beklenen gol; maç raporunda takım xG + şut sayıları, kişisel xG.
+- **İmza hareketleri** (`engine/identity.ts`): 8 imza (uzak direğe plase, hava hakimi, buz gibi penaltı, uzun pas, frikik ustası,
+  çalım+patlama, ceza sahası tilkisi, uzaktan füze) — maç fiziğinde gerçek bonus ve "İMZA HAREKETİ!" anlatımı.
+- **Kaptanlık & duran top sırası**: liderlik/yaş/ilişkilerle pazubent; penaltı/frikik/korner sırası.
+- **Akış (flow)**: başarılı çalım/pas/gol ile "akışta" (isabet bonusu), kaçan net fırsat/top kaybında "gergin" (nişan titrer, sapma artar).
+- **Saha kenarı**: hocaya taktik önerisi (vakit eritme, kontra, yüksek pres, tüm hatlarla hücum), rol değişimi (ceza sahasına gir, kanada aç,
+  geriye yardım, serbest rol); rakip hocalar da skora göre taktik değiştirir. Telefonda alttan açılan çekmece.
+- **Tribün sesi**: Web Audio ile çevrimdışı sentez — uğultu son dakikalarda ve yakın skorda yükselir; gol kükremesi, "uuuh", ıslık, davul, hakem düdüğü.
+
 ## 7. Yol haritası (sonraki aşamalar)
 
-**Aşama 2 — Maç derinliği ve saha koşulları**
+**Aşama 2 — Maç derinliği ve saha koşulları** ✅ (kalanlar: kaleci kariyeri, savunma anları, interaktif korner)
 - Hava/zemin: yağmurda hızlanan ve kayan top, ağır zeminde ek yorgunluk, rüzgârın uzun top ve falsoya etkisi, gece/gündüz ışığı, kış zemini.
 - Hakem profilleri (kartçı, avantajcı, penaltıya cesur, derbide zorlanan), sarı kart birikimi ve ceza, itiraz kartı, hakem/federasyon açıklamaları.
 - xG ve detaylı maç istatistikleri, kaleci kariyeri, savunma anları (müdahale/pozisyon alma).

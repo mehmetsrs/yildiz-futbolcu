@@ -138,3 +138,25 @@ tr.releg td:first-child { box-shadow: inset 3px 0 #ff5a5f; }
   .sb-score { font-size: 22px; }
   .hide-sm { display: none; }
 }
+
+/* --- Aşama 2: saha kenarı, akış göstergesi --- */
+.btnrow { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn.alert { background: #b3261e; border-color: #e5534b; color: #fff; animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 4px rgba(229,83,75,.25); } }
+.flowbar { margin: 6px 0; }
+.flowtrack { position: relative; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #1d3557, #2a2f3a 50%, #4a3510); overflow: hidden; margin-top: 3px; }
+.flowtrack::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: rgba(255,255,255,.5); }
+.flowfill { position: absolute; top: 0; bottom: 0; transition: all .4s; }
+.sig-card { display: flex; gap: 10px; align-items: center; padding: 8px; border-radius: 10px; background: rgba(255,200,0,.08); border: 1px solid rgba(255,200,0,.25); }
+.sig-card .ico { font-size: 28px; }
+
+/* Telefonda saha kenarı paneli: alttan açılan çekmece */
+.side-toggle { display: inline-flex; }
+@media (min-width: 900px) and (min-height: 500px) { .side-toggle { display: none; } }
+@media not all and (min-width: 900px) and (min-height: 500px) {
+  .side.open { display: flex; flex-direction: column; gap: 10px; position: fixed; left: 0; right: 0; bottom: 0; max-height: 72vh; overflow: auto; z-index: 40;
+    padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); background: #0e1611f2; border-top: 1px solid var(--line); border-radius: 16px 16px 0 0; box-shadow: 0 -10px 30px rgba(0,0,0,.5); }
+  .side.open .side-close { display: block; }
+}
+.side-close { display: none; align-self: flex-end; }

@@ -1,3 +1,5 @@
+import { makeReferees } from '../engine/referee';
+import { assignSignatures } from '../engine/identity';
 import type { World } from '../core/types';
 import { seasonLabel } from '../core/types';
 import { SAVE_VERSION } from '../engine/worldGen';
@@ -110,6 +112,11 @@ export function migrate(w: World): World {
   if (w.user.unpaidOwed == null) w.user.unpaidOwed = 0;
   if (w.user.skipped == null) w.user.skipped = 0;
   if (w.user.loanFrom === undefined) w.user.loanFrom = null;
+  // v2: hakemler, imza hareketleri, kart cezaları, kaptanlık
+  if (!w.refs || !w.refs.length) w.refs = makeReferees(w.seed);
+  assignSignatures(w);
+  if (w.user.sigGoals == null) w.user.sigGoals = 0;
+  if (w.user.captain == null) w.user.captain = false;
   w.version = SAVE_VERSION;
   return w;
 }

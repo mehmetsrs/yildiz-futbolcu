@@ -9,6 +9,8 @@ import { addNews, generateUserOffers, maybeSponsorOffer, renewOffer, weeklyFinan
 import { ovr } from './ratings';
 import { userPlayer } from './worldGen';
 import { weeklyDrama, seasonEndBoard, headline, up as upper } from './drama';
+import { assignSignatures, updateCaptaincy } from './identity';
+import { matchConditions } from './conditions';
 
 export function userFixture(w: World): { fx: Fixture; league: League } | null {
   const p = userPlayer(w);
@@ -29,11 +31,13 @@ export function playWeek(w: World, opts: { userMatchPlayed?: boolean } = {}): vo
     for (const f of ls.fixtures) {
       if (f.w !== w.week || f.played) continue;
       if (opts.userMatchPlayed && uf && f === uf.fx) continue;
-      const r = quickSim(w, w.clubs[f.h], w.clubs[f.a], rng);
+      const r = quickSim(w, w.clubs[f.h], w.clubs[f.a], rng, { goalMul: matchConditions(w.clubs[f.h], w.week, w.maxWeek, rng).goalMul });
       applyResult(ls, f, r.hg, r.ag);
     }
   }
   weeklyDrama(w, rng, w.week);
+  const capNews = updateCaptaincy(w);
+  if (capNews) addNews(w, capNews);
   // haftalık güncellemeler
   for (const id in w.players) {
     const p = w.players[id];
@@ -180,6 +184,8 @@ export function endSeason(w: World): SeasonSummary {
     for (const k of Object.keys(p.c) as (keyof typeof p.c)[]) p.c[k] += p.s[k];
     ageAndDevelop(p, rng, w.season);
     p.s = emptyStats();
+    p.yc = 0;
+    if (p.susp && p.susp > 1) p.susp = 1; // ağır cezaların bir maçı yeni sezona taşınır
   }
   sum.user.ovrAfter = ovr(up);
   // 5) Emeklilik
@@ -235,5 +241,6 @@ export function endSeason(w: World): SeasonSummary {
   w.user.offers.push(...generateUserOffers(w, rng, 4));
   if (w.user.offers.length) addNews(w, `Yaz transfer dönemi açıldı: ${w.user.offers.length} teklif masanda.`);
   w.rng = rng.s;
+  assignSignatures(w);
   return sum;
 }
