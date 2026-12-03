@@ -55,6 +55,8 @@ export class Renderer {
 
   /** Penaltı atışlarında YZ atıcının adı (null: kullanıcı). */
   takerLabel: string | null = null;
+  /** Pozisyon başında "topu kaleye sürükle" ipucu animasyonu. */
+  hint = false;
   constructor(public canvas: HTMLCanvasElement, public atm: Atmosphere, public col: SceneColors) {
     this.ctx = canvas.getContext('2d')!;
     this.buildCrowd();
@@ -564,6 +566,7 @@ export class Renderer {
     }
     this.drawBall(st.ball.x, st.ball.y, st.ball.z, st.ball.kind === 'shot' || st.ball.kind === 'header' ? st.trail : undefined);
     if (aim && aim.active) this.drawAim(st.ball.x, st.ball.y, aim);
+    else if (this.hint && !st.done && !st.ball.kind && st.ball.owner === st.user && st.t < 6) this.drawHint(st);
     if (st.moveTarget) {
       ctx.strokeStyle = 'rgba(255,255,255,0.6)';
       ctx.lineWidth = 1.5;
@@ -572,6 +575,42 @@ export class Renderer {
     this.drawParticles();
     this.drawInvader();
     this.drawWeatherFx();
+    ctx.restore();
+  }
+
+  /** Hayalet parmak: toptan kaleye doğru sürükleme hareketini gösterir. */
+  private drawHint(st: MomentState): void {
+    const { ctx } = this;
+    const u = Math.max(this.s, 10 * this.dpr);
+    const bx = this.X(st.ball.x), by = this.Y(st.ball.y);
+    const tx = this.X(GOAL_C), ty = this.Y(1);
+    const dx = tx - bx, dy = ty - by, L = Math.hypot(dx, dy) || 1;
+    const len = Math.min(L * 0.7, u * 9);
+    const ex = bx + (dx / L) * len, ey = by + (dy / L) * len;
+    const k = (this.time % 1.6) / 1.6;
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = Math.max(2 * this.dpr, u * 0.22);
+    ctx.setLineDash([u * 0.6, u * 0.45]);
+    ctx.lineDashOffset = -this.time * u * 3;
+    ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.setLineDash([]);
+    const fx = bx + (ex - bx) * k, fy = by + (ey - by) * k;
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.beginPath(); ctx.arc(fx, fy, u * 0.75, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#ff3d7f';
+    ctx.lineWidth = Math.max(2, u * 0.18);
+    ctx.stroke();
+    const txt = 'Topu kaleye sürükle';
+    ctx.font = `700 ${Math.round(Math.max(12 * this.dpr, u * 0.9))}px system-ui, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(txt).width + u;
+    const lx = Math.min(Math.max(bx, tw / 2 + 4), this.canvas.width - tw / 2 - 4), ly = by + u * 3.2;
+    ctx.fillStyle = 'rgba(0,0,0,0.7)';
+    ctx.fillRect(lx - tw / 2, ly - u * 0.8, tw, u * 1.6);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(txt, lx, ly);
     ctx.restore();
   }
 
@@ -586,7 +625,7 @@ export class Renderer {
     const my = (by + ey) / 2 + (dx / L) * aim.curve * len * 0.35;
     const col = aim.power > 0.85 ? '#ff4d4d' : aim.power > 0.55 ? '#ffd400' : '#7CFC8A';
     ctx.strokeStyle = col;
-    ctx.lineWidth = Math.max(2, s * 0.3);
+    ctx.lineWidth = Math.max(3 * this.dpr, s * 0.3);
     ctx.setLineDash(aim.chip ? [s * 0.5, s * 0.4] : []);
     ctx.beginPath(); ctx.moveTo(this.X(bx), this.Y(by)); ctx.quadraticCurveTo(this.X(mx), this.Y(my), this.X(ex), this.Y(ey)); ctx.stroke();
     ctx.setLineDash([]);

@@ -413,7 +413,7 @@ export function step(st: MomentState, dt: number): void {
       const lead = carrier === u ? 0.25 : 0.1;
       moveToward(d, carrier.x + carrier.vx * lead, carrier.y + carrier.vy * lead + 0.4, d.speed * (i === 0 ? 0.92 : 0.7), dt);
       const dist = Math.hypot(d.x - carrier.x, d.y - carrier.y);
-      if (dist < 1.15 && carrier === u) tackle(st, d);
+      if (dist < 1.15 && carrier === u && st.t > 2.2) tackle(st, d); // ilk 2.2 sn: oyuncuya karar verme payı
       else if (dist < 1.1 && carrier !== u && st.rng.chance(dt * 1.2)) { end(st, 'tackled', `${d.name} topu takım arkadaşından kaptı.`); return; }
     } else {
       // markaj: en yakın hücumcuyla kale arası

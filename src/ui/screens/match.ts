@@ -18,7 +18,8 @@ import { hubScreen } from './hub';
 import { seasonEndScreen } from './seasonEnd';
 
 type Mode = 'flow' | 'moment' | 'var' | 'hold' | 'shootout' | 'ended';
-const SPEEDS = [0.32, 0.14, 0.05];
+// gerçek saniye / maç dakikası: 1x ≈ 80 sn'lik maç (+ pozisyonlar), 2x, 4x
+const SPEEDS = [0.9, 0.45, 0.2];
 
 export function matchScreen(): HTMLElement {
   const w = app.world!;
@@ -141,11 +142,35 @@ export function matchScreen(): HTMLElement {
       s.mates.forEach((m, i) => btns.push(h('button', { class: 'btn small', onclick: () => userPass(s, i) }, `${i + 1}: ${m.name}'e pas`)));
       btns.push(h('button', { class: 'btn small', onclick: () => requestReturn(s) }, '🙋 Pas iste'));
     }
+    if (stKind !== 'header') {
+      // telefon için: basılı tut = güç topla, bırak = vur
+      const shootBtn = (label: string, side: -1 | 1) => {
+        const b = h('button', { class: 'btn shoot-btn' }, label);
+        b.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          if (!st || st.done) return;
+          mouse = { x: 34 + side * 2.9, y: -0.2 };
+          kCurve = stKind === 'freekick' ? -side * 0.5 : 0;
+          charge = 0;
+          r.hint = false;
+          b.setPointerCapture(e.pointerId);
+        });
+        const release = () => {
+          if (charge < 0 || !st) return;
+          userShoot(st, { dirX: mouse.x - st.ball.x, dirY: mouse.y - st.ball.y, power: Math.min(1, Math.max(0.35, charge)), curve: kCurve, chip });
+          charge = -1; kCurve = 0; aim = null;
+        };
+        b.addEventListener('pointerup', release);
+        b.addEventListener('pointercancel', release);
+        return b;
+      };
+      btns.unshift(shootBtn('⚽ Sol köşeye ŞUT', -1), shootBtn('ŞUT sağ köşeye ⚽', 1));
+    }
     if (stKind !== 'header') btns.push(h('button', { class: `btn small ${chip ? 'on' : ''}`, onclick: () => { chip = !chip; momentControls(); } }, chip ? '⤴ Aşırtma AÇIK' : '⤴ Aşırtma'));
     const hints: Record<MomentKind, string> = {
-      open: 'Topa bas-sürükle-bırak: şut (uzunluk=güç, kavis=falso). Arkadaşına dokun: pas. Boş alana dokun: koş.',
-      freekick: 'Serbest vuruş: bas-sürükle-bırak. Baraj üzerinden falso için çizgiyi kavisli çiz!',
-      penalty: 'Penaltı: köşeyi seç, sürükle ve bırak. Kaleci bir tarafa atlayacak…',
+      open: 'ŞUT düğmesini basılı tut (güç dolar), bırakınca vurursun. Ya da topu kaleye doğru sürükle. Arkadaşına dokun: pas. Boş alana dokun: koş.',
+      freekick: 'ŞUT düğmesini basılı tut ve bırak (otomatik falso), ya da topu sürükleyip çizgiyi kavisli çiz.',
+      penalty: 'Köşe düğmesini basılı tut ve bırak, ya da topu köşeye sürükle. Kaleci bir tarafa atlayacak…',
       header: 'Orta geliyor! Topun düşeceği yere koş (dokun), kaleye dokunarak kafa hedefini seç.',
     };
     controls.replaceChildren(...btns, h('div', { class: 'hint' }, hints[stKind]));
@@ -162,6 +187,7 @@ export function matchScreen(): HTMLElement {
   };
   const setPaused = (on: boolean, kind: MomentKind = 'open') => {
     paused = on;
+    r.hint = !on && kind !== 'header' && mode === 'moment';
     readyCard.hidden = !on;
     if (on) {
       const [t, sub] = READY_TXT[kind];
@@ -422,8 +448,10 @@ export function matchScreen(): HTMLElement {
       return;
     }
     const ballOwnedOrSet = st.ball.owner === st.user || stKind !== 'open';
-    if (ballOwnedOrSet && Math.hypot(wp.x - st.ball.x, wp.y - st.ball.y) < 4) { drag = { mode: 'aim', sx: cx, sy: cy, pts: [{ x: cx, y: cy }], wx: wp.x, wy: wp.y }; return; }
-    const mi = st.mates.findIndex((m) => Math.hypot(m.x - wp.x, m.y - wp.y) < 2.4);
+    const near = Math.max(4, (44 * r.dpr) / r.s); // parmak için en az ~44 CSS px
+    if (ballOwnedOrSet && (Math.hypot(wp.x - st.ball.x, wp.y - st.ball.y) < near || Math.hypot(wp.x - st.user.x, wp.y - st.user.y) < near * 0.8)) {
+      r.hint = false; drag = { mode: 'aim', sx: cx, sy: cy, pts: [{ x: cx, y: cy }], wx: wp.x, wy: wp.y }; return; }
+    const mi = st.mates.findIndex((m) => Math.hypot(m.x - wp.x, m.y - wp.y) < Math.max(2.4, near * 0.8));
     if (mi >= 0 && st.ball.owner === st.user) { userPass(st, mi); return; }
     if (mi >= 0 && st.ball.owner === st.mates[mi]) { requestReturn(st); return; }
     setMoveTarget(st, wp.x, wp.y);

@@ -255,3 +255,7 @@ li.good { color: var(--accent); } li.bad { color: var(--bad); }
 .ready-card span { font-size: 14px; color: #dfe7e2; }
 @media (prefers-reduced-motion: reduce) { .my-ball-edge { animation: none; } }
 .ready-card[hidden], .my-ball-edge[hidden] { display: none; }
+
+/* telefonda büyük şut düğmeleri */
+.shoot-btn { flex: 1 1 140px; min-height: 52px; font-size: 16px; font-weight: 800; background: #ffd400; color: #111; border-color: #ffd400; touch-action: none; user-select: none; -webkit-user-select: none; }
+.shoot-btn:active { background: #ff3d7f; border-color: #ff3d7f; color: #fff; }
