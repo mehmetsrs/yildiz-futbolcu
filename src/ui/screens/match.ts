@@ -29,7 +29,10 @@ export function matchScreen(): HTMLElement {
   const ticker = h('div', { class: 'ticker' }, 'Hakem ilk düdüğü çalmak üzere…');
   const flash = h('div', { class: 'flash' });
   const overlay = h('div');
-  const pitchWrap = h('div', { class: 'pitch-wrap' }, canvas, flash, overlay, ticker);
+  // top sana geldiğinde: yanıp sönen ekran kenarı + "dokun ve başla" kartı
+  const edge = h('div', { class: 'my-ball-edge', hidden: true });
+  const readyCard = h('div', { class: 'ready-card', hidden: true });
+  const pitchWrap = h('div', { class: 'pitch-wrap' }, canvas, edge, flash, overlay, readyCard, ticker);
   const score = h('span', { class: 'sb-score' }, '0 - 0');
   const minute = h('span', { class: 'sb-min' }, "0'");
   const crest = (c: typeof home) => h('span', { class: 'crest', style: `background:${c.col[0]};color:${c.col[1]};border-color:${c.col[1]};width:32px;height:32px` }, c.short);
@@ -149,6 +152,23 @@ export function matchScreen(): HTMLElement {
   };
 
   // ---------------------------------------------------------------- olay işleme
+  /** Pozisyon başında oyun durur; oyuncu dokununca (veya bir tuşa basınca) devam eder. */
+  let paused = false;
+  const READY_TXT: Record<MomentKind, [string, string]> = {
+    open: ['⚽ TOP SENDE!', 'Sarı halkalı oyuncu sensin. Başlamak için ekrana dokun.'],
+    freekick: ['🎯 FRİKİK SENDE!', 'Barajın üstünden vur. Başlamak için ekrana dokun.'],
+    penalty: ['⚽ PENALTI SENDE!', 'Köşeni seç. Başlamak için ekrana dokun.'],
+    header: ['🗣️ ORTA GELİYOR!', 'Topun düşeceği yere koş. Başlamak için ekrana dokun.'],
+  };
+  const setPaused = (on: boolean, kind: MomentKind = 'open') => {
+    paused = on;
+    readyCard.hidden = !on;
+    if (on) {
+      const [t, sub] = READY_TXT[kind];
+      readyCard.replaceChildren(h('b', null, t), h('span', null, sub), h('button', { class: 'btn primary', onclick: (e: Event) => { e.stopPropagation(); setPaused(false); } }, '▶ Başla'));
+    }
+  };
+  controls.addEventListener('pointerdown', () => { if (paused) setPaused(false); }, true);
   const startMoment = (kind: MomentKind) => {
     const cast = lm.momentCast();
     st = createMoment(kind, lm.momentPos, lm.momentSkills(kind), lm.user.id % 30 + 1, lm.user.ln, cast.mates, cast.defs, cast.gk, (w.rng ^ (lm.minute * 7919) ^ Math.floor(performance.now())) | 0, lm.momentCond);
@@ -157,7 +177,9 @@ export function matchScreen(): HTMLElement {
     doneT = 0;
     mode = 'moment';
     momentControls();
-    if (kind === 'penalty') bigFlash('PENALTI!');
+    edge.hidden = false;
+    setPaused(true, kind);
+    try { navigator.vibrate?.([120, 60, 120]); } catch { /* titreşim yok */ }
   };
   const handle = (ev: LiveEvent): boolean => {
     switch (ev.type) {
@@ -389,6 +411,7 @@ export function matchScreen(): HTMLElement {
     aim = { active: L > 6, x: st.ball.x + (wb.x - wa.x), y: st.ball.y + (wb.y - wa.y), power, curve, chip };
   };
   canvas.addEventListener('pointerdown', (e) => {
+    if (paused) { setPaused(false); return; }
     if (!controlling() || !st || st.done) return;
     canvas.setPointerCapture(e.pointerId);
     const { cx, cy } = local(e);
@@ -430,6 +453,7 @@ export function matchScreen(): HTMLElement {
   const onKey = (e: KeyboardEvent, down: boolean) => {
     const k = e.key.toLowerCase();
     if (down) keys.add(k); else keys.delete(k);
+    if (paused && down) { setPaused(false); return; }
     if (!controlling() || !st) return;
     if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
     if (down && k === 'c') { chip = !chip; momentControls(); }
@@ -476,7 +500,7 @@ export function matchScreen(): HTMLElement {
       s.keyVel.y = (keys.has('s') || keys.has('arrowdown') ? 1 : 0) - (keys.has('w') || keys.has('arrowup') ? 1 : 0);
       if (charge >= 0) { charge += dt * 0.9; aim = { active: true, x: mouse.x, y: mouse.y, power: Math.min(1, charge), curve: kCurve, chip }; }
       const sub = 3;
-      for (let i = 0; i < sub; i++) step(s, dt / sub);
+      if (!paused) for (let i = 0; i < sub; i++) step(s, dt / sub);
       r.drawMoment(s, aim);
       if (s.messageT > 0) ticker.textContent = s.message;
       if (s.done) {
@@ -485,6 +509,7 @@ export function matchScreen(): HTMLElement {
           const res = s.done;
           if (res.outcome === 'goal' && res.scorer === 'user') r.confetti(lm.userSide);
           st = null;
+          edge.hidden = true;
           lm.applyMoment(stKind, res);
           mode = 'flow';
           flowControls();

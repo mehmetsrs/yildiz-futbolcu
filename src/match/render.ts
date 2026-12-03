@@ -413,19 +413,37 @@ export class Renderer {
   }
 
   drawPlayer(e: Ent, fill: string, edge: string, highlight = false, label?: string): void {
-    const { ctx, s } = this;
+    const { ctx } = this;
+    // kontrol ettiğin oyuncu küçük ekranlarda da en az ~10 CSS px ölçekle çizilir
+    const s = highlight ? Math.max(this.s, 10 * this.dpr) : this.s;
     const x = this.X(e.x), y = this.Y(e.y);
     ctx.fillStyle = 'rgba(0,0,0,0.28)';
     ctx.beginPath(); ctx.ellipse(x + s * 0.25, y + s * 0.35, s * 0.85, s * 0.5, 0, 0, 7); ctx.fill();
     if (highlight) {
+      // telefonda da seçilsin: kalın parlayan halka + başının üstünde zıplayan ok
+      const r = s * 1.5 + Math.sin(this.time * 6) * s * 0.14;
+      ctx.fillStyle = 'rgba(255,212,0,0.18)';
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
       ctx.strokeStyle = '#ffd400';
-      ctx.lineWidth = Math.max(2, s * 0.22);
-      ctx.beginPath(); ctx.arc(x, y, s * 1.35 + Math.sin(this.time * 6) * s * 0.12, 0, 7); ctx.stroke();
+      ctx.lineWidth = s * 0.28;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.stroke();
+      const a = s * 0.8;
+      const ay = y - s * 3.5 - Math.abs(Math.sin(this.time * 5)) * a * 0.6;
+      ctx.fillStyle = '#ff3d7f';
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x - a, ay - a); ctx.lineTo(x + a, ay - a); ctx.lineTo(x, ay + a * 0.4); ctx.closePath(); ctx.fill(); ctx.stroke();
     }
     ctx.fillStyle = e.stun > 0 ? '#888' : fill;
     ctx.strokeStyle = edge;
     ctx.lineWidth = Math.max(1.5, s * 0.18);
     ctx.beginPath(); ctx.arc(x, y, s * 0.9, 0, 7); ctx.fill(); ctx.stroke();
+    if (highlight) {
+      // kol bandı: oyuncu diskinin kenarında parlak pembe bant
+      ctx.strokeStyle = '#ff3d7f';
+      ctx.lineWidth = Math.max(3, s * 0.32);
+      ctx.beginPath(); ctx.arc(x, y, s * 0.9, Math.PI * 0.7, Math.PI * 1.3); ctx.stroke();
+    }
     ctx.fillStyle = luminance(fill) > 0.55 ? '#111' : '#fff';
     ctx.font = `800 ${Math.max(9, s * 0.95)}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
@@ -536,7 +554,7 @@ export class Renderer {
     for (const d of st.defs) this.drawPlayer(d, oc, oe);
     this.drawPlayer(st.gk, '#1fb5a8', '#0b4a44');
     st.mates.forEach((m, i) => this.drawPlayer(m, uc, ue, false, `${i + 1} · ${m.name}`));
-    this.drawPlayer(st.user, uc, ue, true, this.takerLabel ?? (this.armband ? 'SEN ©' : 'SEN'));
+    this.drawPlayer(st.user, uc, ue, !this.takerLabel, this.takerLabel ?? (this.armband ? 'SEN ©' : 'SEN'));
     // kafa nişanı
     if (st.kind === 'header') {
       ctx.strokeStyle = '#ffd400';
