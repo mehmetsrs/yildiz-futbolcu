@@ -1,3 +1,4 @@
+import { menuScreen } from './menu';
 import { h, bar, badge, modal } from '../dom';
 import { app, show, autosave } from '../app';
 import { LiveMatch, TACTIC_TR, ROLE_TR, type LiveEvent, type Tactic, type Role } from '../../match/liveMatch';
@@ -54,6 +55,7 @@ export function matchScreen(): HTMLElement {
     // ?so=1 → golsüz maç (uzatma + penaltı akışını test etmek için)
     if (new URLSearchParams(location.search).get('so')) { lm.lambdas = [0, 0]; lm.momentMinutes = []; }
   }
+  if (app.quick === 'penalti') lm.quickShootout();
   r.setConditions(lm.cond);
   r.armband = lm.captain;
   const audio = new CrowdAudio();
@@ -306,6 +308,7 @@ export function matchScreen(): HTMLElement {
   function finishAndLeave() {
     if (left) return;
     left = true;
+    if (app.quick) { app.quick = null; app.world = null; document.querySelectorAll('.modal-wrap').forEach((m) => m.remove()); show(menuScreen); return; }
     if (pm.kind === 'league') playWeek(w, { userMatchPlayed: true });
     else completePending(w, pm, lm);
     autosave();

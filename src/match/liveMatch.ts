@@ -1,4 +1,5 @@
 import { A, type Club, type MatchReport, type Player, type Pos, type Referee, type VarLogItem, type World } from '../core/types';
+import { chronicleMatch } from '../engine/chronicle';
 import { Rng } from '../core/rng';
 import { clamp } from '../core/util';
 import { selectLineup, expectedGoals, pickScorer, pickAssister, recordMatch, type CardEvent, type Goal, type Lineup } from '../engine/quickSim';
@@ -674,6 +675,7 @@ export class LiveMatch {
     u.lastReport = report;
     lifeAfterMatch(w, this.minutesPlayed, rating, this.momentLog);
     afterUserMatch(w, report, this.key, this.goals, this.myLineup.xi.map((x) => x.id).filter((id) => id !== this.user.id));
+    chronicleMatch(w, report, this.goals, this.userSide, !!this.opts.national);
     u.reports.unshift(report);
     if (u.reports.length > 40) u.reports.length = 40;
     w.rng = (w.rng + this.rng.s) | 0;
@@ -681,6 +683,17 @@ export class LiveMatch {
   }
 
   // ---------------------------------------------------------------- PENALTI ATIŞLARI
+  /** Hızlı mod: maç doğrudan penaltı düellosuyla başlar (kullanıcı atıcılar arasında). */
+  quickShootout(): void {
+    this.status = 'start';
+    this.userOn = true;
+    this.lambdas = [0, 0];
+    this.momentMinutes = [];
+    this.half = 4;
+    this.minute = 120;
+    this.say(120, 'HIZLI MOD — Penaltı düellosu! Kazanan kupayı kaldırır.', undefined, true);
+    this.startShootout();
+  }
   private startShootout() {
     const order = (lu: Lineup, side: Side): Player[] => {
       const onPitch = lu.xi.filter((p) => p.pos !== 'GK' && !(this.cards.some((c) => c.pid === p.id && c.kind !== 'Y')));

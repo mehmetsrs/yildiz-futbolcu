@@ -179,6 +179,34 @@ export interface Offer {
   forced?: boolean; // oyuncu bastırdı, kulüp onay verdi
   note?: string;
 }
+// ---------------------------------------------------------------- Aşama 7: modlar ve tarihçe
+export type Scenario = 'genc' | 'yetenek' | 'tecrubeli' | 'kendi';
+export interface AlbumCard {
+  id: string; season: number; week: number; kind: string; icon: string; title: string; text: string; opp: string; score: string;
+  /** mini tekrar: maçtaki goller (dakika, bizim mi, kullanıcı mı) */
+  timeline: { m: number; mine: boolean; me: boolean }[];
+}
+export interface ChronicleState {
+  album: AlbumCard[];
+  firsts: Record<string, { season: number; week: number; text: string }>;
+  diary: { season: number; entries: { week: number; text: string; tone: 'good' | 'bad' | 'neutral' }[] }[];
+  clippings: Headline[];
+  badges: Record<string, string>;
+  formLog: { season: number; week: number; r: number }[];
+  records: { seasonGoals: number; matchGoals: number; bestRating: number; maxValue: number; maxFee: number; scoringStreak: number; curStreak: number; derbyGoals: number; euroGoals: number; finals: number };
+  startTier: number; startPyramid: string | null; startClub: string;
+  seenMedia: number;
+  scenario?: Scenario;
+}
+// ---------------------------------------------------------------- Aşama 8: efsane statüsü ve futbol sonrası
+export interface LegacyState {
+  jubilee: string | null; // jübile yapılan sezon etiketi
+  retiredNumber: number | null;
+  honours: string[];
+  card: { club: string; clubScore: number; leagueScore: number; nationScore: number; tier: string } | null;
+  post: { role: 'teknik' | 'sportif' | 'altyapi' | 'yorumcu' | 'elci' | 'emekli'; club: string | null; since: number; seasons: { season: number; text: string; ok: boolean }[]; rating: number } | null;
+}
+
 export interface MarketState {
   valueHist: { season: number; week: number; v: number }[];
   preAgreed: { club: string; wage: number; years: number; signOn: number; goalBonus: number; appBonus: number; release: number } | null;
@@ -322,6 +350,8 @@ export interface World {
   locker?: LockerState;
   life?: LifeState;
   market?: MarketState;
+  chronicle?: ChronicleState;
+  legacy?: LegacyState;
   awards?: { season: string; list: Award[]; ballon: { name: string; club: string; score: number; pid: number }[] }[];
   user: CareerUser;
 }

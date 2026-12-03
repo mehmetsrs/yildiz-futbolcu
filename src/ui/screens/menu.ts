@@ -3,6 +3,27 @@ import { app, show } from '../app';
 import { readMeta, loadWorld, deleteSlot, parseImport, SLOT_COUNT } from '../../storage/saves';
 import { newCareerScreen } from './newCareer';
 import { hubScreen } from './hub';
+import { matchScreen } from './match';
+import { generateWorld } from '../../engine/worldGen';
+import { pendingMatch } from '../../engine/pending';
+import { LEAGUE_SEEDS } from '../../data/leagues';
+import { slug } from '../../core/util';
+
+/** Kaydedilmeyen hızlı mod: büyük bir kulüpte tecrübeli oyuncu olarak tek maçlık penaltı düellosu. */
+function quickDuel(): void {
+  const big = LEAGUE_SEEDS.filter((l) => l.tier === 1).flatMap((l) => l.clubs).filter((c) => c.rep >= 78).map((c) => slug(c.name));
+  for (let i = 0; i < 12; i++) {
+    const clubId = big[Math.floor(Math.random() * big.length)];
+    const w = generateWorld({ fn: 'Kerem', ln: 'Yıldırım', nat: 'TR', pos: 'ST', archetype: 'bitirici', clubId, scenario: 'tecrubeli', difficulty: 'normal' });
+    w.user.reports = [];
+    if (!pendingMatch(w)) continue;
+    app.world = w;
+    app.quick = 'penalti';
+    show(matchScreen);
+    return;
+  }
+  toast('Uygun maç bulunamadı, tekrar dene.', 'bad');
+}
 
 export function menuScreen(): HTMLElement {
   const meta = readMeta();
@@ -52,7 +73,8 @@ export function menuScreen(): HTMLElement {
             ]) }, 'Sil') : null));
       })),
     h('div', { class: 'row', style: 'margin-top:12px' },
-      h('button', { class: 'btn', onclick: () => fileIn.click() }, '📂 Dosyadan Kayıt Yükle'), fileIn),
+      h('button', { class: 'btn', onclick: () => fileIn.click() }, '📂 Dosyadan Kayıt Yükle'), fileIn,
+      h('button', { class: 'btn gold', onclick: quickDuel }, '⚡ Hızlı Mod: Penaltı Düellosu')),
     h('p', { class: 'small muted', style: 'margin-top:18px' },
       'Kontroller: Topa basılı tutup sürükle → şut (uzunluk = güç, kavisli çizim = falso). Takım arkadaşına dokun → pas. Boş sahaya dokun/sürükle → koş. ',
       'Klavye: ', h('span', { class: 'kbd' }, 'WASD'), ' koş · ', h('span', { class: 'kbd' }, 'Boşluk'), ' (basılı tut) fareye şut · ', h('span', { class: 'kbd' }, 'Q/E'), ' falso · ',

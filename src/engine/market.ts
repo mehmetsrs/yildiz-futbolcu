@@ -10,6 +10,7 @@ import { SECOND_TIERS, colorsFor, shortFor } from '../data/clubsEurope2';
 import { userPlayer } from './worldGen';
 import { addNews } from './career';
 import { moveClub } from './transfers';
+import { chronicleTransfer } from './chronicle';
 
 /**
  * AŞAMA 6 — TRANSFER PAZARI VE KULÜP DÜNYASI
@@ -321,6 +322,7 @@ export function onUserTransfer(w: World, off: Offer, fromClub: string | null): v
     addNews(w, `${w.clubs[M.sellOn.club].name}, sonraki satıştan pay maddesiyle ${money(share)} kazandı.`);
   }
   M.sellOn = off.sellOn && fromClub && off.fee > 0 ? { club: fromClub, pct: off.sellOn } : null;
+  chronicleTransfer(w, fromClub, off.club, off.fee);
   M.bonus = { goal: off.goalBonus ?? 0, app: off.appBonus ?? 0 };
   M.release = off.release ?? 0;
   if (off.signOn) { w.user.money += off.signOn; addNews(w, `İmza parası: ${money(off.signOn)} hesabına yattı.`); }
@@ -358,6 +360,7 @@ export function applyPreAgreement(w: World): boolean {
   M.sellOn = null;
   M.preAgreed = null;
   w.user.managerRel = 50; w.user.teamRel = 45;
+  chronicleTransfer(w, from, pa.club, 0);
   addNews(w, `Bonservissiz transfer tamamlandı: ${from ? w.clubs[from].name + ' → ' : ''}${w.clubs[pa.club].name}. İmza parası ${money(pa.signOn)}.`);
   return true;
 }

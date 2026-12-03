@@ -7,7 +7,7 @@ mevcut oyunun kopyası değildir.)
 ```bash
 npm install        # yalnızca geliştirme araçları (çalışma zamanı bağımlılığı YOK)
 npm run dev        # geliştirme sunucusu
-npm test           # 85 birim/entegrasyon testi (motor, maç, VAR, kayıt, denge, Aşama 2–6)
+npm test           # 93 birim/entegrasyon testi (motor, maç, VAR, kayıt, denge, Aşama 2–7)
 npm run build      # dist/ — statik, çevrimdışı PWA (Service Worker dahil)
 ```
 
@@ -152,6 +152,18 @@ yorumcularında (eski hakem yorumcu) özetlenir.
 - **Kulüp hedefleri** (şampiyonluk, Avrupa, ilk yarı, kümede kalma, terfi): başarı bütçe/itibar getirir, başarısızlık hocayı yakar.
 - **Yaşayan dünya**: bütçeye göre itibar kayması, lig tarihçesi (şampiyonlar, en çok şampiyonluk, gol kralları), yükselen yıldızlar, en zengin kulüpler.
 
+## 6g. Aşama 7 — tamamlandı (v7)
+- **Başlangıç senaryoları**: genç yetenek (17), harika çocuk (16, çok yüksek potansiyel), tecrübeli isim (27), **kendi kulübünü kur**
+  (ad, kısa ad, renkler; seçilen ligin en zayıf kulübünün yerini alır). Zorluk: rahat / gerçekçi / zorlu.
+- **Kariyer Albümü** (`engine/chronicle.ts`): ilk gol, derbi golü/hat-trick, son dakika galibiyet golü, VAR'dan dönen karar, ilk Avrupa/milli gol,
+  final golü, büyük transfer, kupalar ve ödüller kart olarak saklanır; her kartta maçın gol zaman çizelgesiyle **mini tekrar**.
+- **"İlkler" listesi** (16 madde), **meydan okumalar ve rozetler** (15 rozet; ör. "3. Lig'den Süper Lig şampiyonluğuna", "Avrupa'da gol kralı",
+  "Aynı kulüpte 15 sezon + jübile"), **kariyer günlüğü**, **gazete kupürleri**, **kişisel müze/rekorlar**, **zaman tüneli**, **sezon form grafiği**.
+- **Kadro/isim içe aktarma** (Kayıt sekmesi, `engine/importer.ts`): CSV veya JSON; oyuncu güncelleme/transfer/ekleme ve kulüp adı değişikliği.
+- **Hızlı mod: penaltı düellosu** (ana menü): kaydedilmeyen, büyük bir kulüpte tek maçlık oynanabilir penaltı atışları.
+- Paketleme notu: uygulama PWA olarak kurulabilir; Android/iOS paketi için `npm i @capacitor/core @capacitor/cli && npx cap init && npx cap add android`
+  (`webDir: dist`) yeterlidir — internet gerektirmediği için ek ayar gerekmez. (Yarı 3B stadyum görünümü bu sürümde yok.)
+
 ## 7. Yol haritası (sonraki aşamalar)
 
 **Aşama 2 — Maç derinliği ve saha koşulları** ✅ (kalanlar: kaleci kariyeri, savunma anları, interaktif korner)
@@ -196,7 +208,7 @@ yorumcularında (eski hakem yorumcu) özetlenir.
 - Avrupa liglerinde de alt lig / küme düşme.
 - **Yaşayan tarih:** yıllar içinde kulüplerin finansal güç değişimi, yeni nesil yıldızların yükselişi, eski yıldızların emekliliği; lig şampiyonları, gol kralları ve kulüp tarihçesinin kendiliğinden yazılması (temeli bu sürümde var: yaşlanma, altyapı, emeklilik arşivi).
 
-**Aşama 7 — Modlar, kişiselleştirme ve tarihçe**
+**Aşama 7 — Modlar, kişiselleştirme ve tarihçe** ✅ (kalanlar: kısa sezon modu, frikik düellosu, yarı 3B stadyum)
 - Başlangıç senaryoları (alt ligden genç, yüksek potansiyelli yetenek, tecrübeli isim), kendi kulübünü kur modu.
 - JSON/CSV ile kadro ve isim güncellemesi (içe aktarım ekranı).
 - **Kariyer Albümü:** unutulmaz anlar ayrı kartlar olarak saklanır (şampiyonluğu getiren son dakika golü, derbide hat-trick, VAR'dan dönen karar, ilk milli gol) — tarih, rakip, skor ve mini tekrar ile.

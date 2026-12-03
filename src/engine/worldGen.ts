@@ -1,10 +1,11 @@
-import { A, type CareerUser, type Club, type League, type Player, type Pos, type World } from '../core/types';
+import { A, type Scenario, type CareerUser, type Club, type League, type Player, type Pos, type World } from '../core/types';
 import { Rng } from '../core/rng';
 import { setupCups } from './cups';
 import { setupNational, callUp, windowWeeks } from './national';
 import { ensureLocker } from './locker';
 import { ensureLife } from './life';
 import { addSecondTiers, ensureMarket } from './market';
+import { ensureChronicle } from './chronicle';
 import { clamp, slug } from '../core/util';
 import { LEAGUE_SEEDS } from '../data/leagues';
 import { makePlayer, parseReal, SQUAD_TEMPLATE, nationalityFor, randomAge } from './playerGen';
@@ -14,7 +15,7 @@ import { newStaff } from './drama';
 import { makeReferees } from './referee';
 import { assignSignatures, SIG_FOR_ARCHETYPE } from './identity';
 
-export const SAVE_VERSION = 6;
+export const SAVE_VERSION = 7;
 export const START_SEASON = 2026;
 
 export type Archetype = 'bitirici' | 'kanat' | 'oyunkurucu' | 'fizik' | 'savunmaci';
@@ -35,7 +36,17 @@ export interface NewCareer {
   clubId: string;
   seed?: number;
   difficulty?: CareerUser['difficulty'];
+  scenario?: Scenario;
+  /** kendi kulübünü kur: seçilen ligin en zayıf kulübü senin kulübüne dönüşür */
+  ownClub?: { name: string; short: string; c1: string; c2: string; league: string };
 }
+
+export const SCENARIOS: Record<Scenario, { label: string; desc: string }> = {
+  genc: { label: '🌱 Genç yetenek', desc: '17 yaşında ilk profesyonel sözleşme. Klasik yükseliş hikâyesi.' },
+  yetenek: { label: '💎 Harika çocuk', desc: '16 yaşında, çok yüksek potansiyel ve erken medya ilgisi; beklentiler de yüksek.' },
+  tecrubeli: { label: '🧔 Tecrübeli isim', desc: '27 yaşında, kadronun güçlü oyuncusu; az zaman, büyük hedefler.' },
+  kendi: { label: '🏗️ Kendi kulübünü kur', desc: 'Adını, rengini sen seç; seçtiğin ligin en zayıf takımının yerini al ve onu zirveye taşı.' },
+};
 
 export function makeClubs(rng: Rng): { clubs: Record<string, Club>; leagues: League[]; seeds: Map<string, string[]> } {
   const clubs: Record<string, Club> = {};
@@ -86,18 +97,34 @@ export function generateWorld(nc: NewCareer): World {
   // Avrupa ikinci ligleri (ayrı RNG: ana dünyanın dizisini bozmaz)
   { const core = { clubs, leagues, players, nextId, season }; addSecondTiers(core, new Rng(seed ^ 0x6a09)); nextId = core.nextId; }
   // Kullanıcı oyuncusu
+  const sc: Scenario = nc.ownClub ? 'kendi' : nc.scenario ?? 'genc';
+  if (nc.ownClub) {
+    const weakest = Object.values(clubs).filter((c) => c.league === nc.ownClub!.league).sort((a, b) => a.rep - b.rep)[0];
+    if (!weakest) throw new Error('Lig bulunamadı: ' + nc.ownClub.league);
+    const o = nc.ownClub;
+    weakest.name = o.name.trim() || 'Yıldız SK';
+    weakest.short = (o.short.trim() || weakest.name.slice(0, 3)).toLocaleUpperCase('tr-TR').slice(0, 4);
+    weakest.col = [o.c1, o.c2];
+    weakest.stadium = `${weakest.name} Stadı`;
+    weakest.staff.presidentSince = season;
+    nc = { ...nc, clubId: weakest.id };
+  }
   const club = clubs[nc.clubId];
   if (!club) throw new Error('Kulüp bulunamadı: ' + nc.clubId);
-  const startOvr = clamp(Math.round(clubTargetOvr(club.rep) - 5), 42, 66);
-  const up = makePlayer({ id: nextId++, pos: nc.pos, ovr: startOvr, age: 17, nat: nc.nat, season, club: club.id, pot: 0 }, rng, { fn: nc.fn, ln: nc.ln });
+  const target = clubTargetOvr(club.rep);
+  const age0 = sc === 'yetenek' ? 16 : sc === 'tecrubeli' ? 27 : 17;
+  const startOvr = sc === 'tecrubeli' ? clamp(Math.round(target + 2), 48, 86) : sc === 'yetenek' ? clamp(Math.round(target - 8), 40, 64) : clamp(Math.round(target - 5), 42, 66);
+  const up = makePlayer({ id: nextId++, pos: nc.pos, ovr: startOvr, age: age0, nat: nc.nat, season, club: club.id, pot: 0 }, rng, { fn: nc.fn, ln: nc.ln });
   const bonus = ARCHETYPES[nc.archetype].bonus;
   for (const k in bonus) up.a[A[k as keyof typeof A]] = clamp(up.a[A[k as keyof typeof A]] + bonus[k as keyof typeof bonus]!, 1, 99);
   up.user = true;
   up.sig = SIG_FOR_ARCHETYPE[nc.archetype];
   up.pot = { kolay: 96, normal: 92, zor: 88 }[nc.difficulty ?? "normal"];
   const uo = ovrFor(up.a, up.pos);
-  up.value = marketValue(uo, 17, 90);
-  up.wage = Math.max(250, Math.round(weeklyWage(uo, 17, 70) / 2));
+  if (sc === 'yetenek') up.pot = Math.min(98, up.pot + 4);
+  if (sc === 'tecrubeli') up.pot = Math.min(99, uo + 2);
+  up.value = marketValue(uo, age0, up.pot);
+  up.wage = sc === 'tecrubeli' ? weeklyWage(uo, age0, up.pot) : Math.max(250, Math.round(weeklyWage(uo, 17, 70) / 2));
   up.contract = season + 2;
   up.form = 55; up.morale = 70;
   players[up.id] = up;
@@ -114,6 +141,9 @@ export function generateWorld(nc: NewCareer): World {
     news: [{ week: 1, season, text: `${club.name} ile ilk profesyonel sözleşmeni imzaladın. Kariyerin başlıyor!` }],
     retired: false, loanFrom: null, unpaidOwed: 0, skipped: 0, difficulty: nc.difficulty ?? 'normal',
   };
+  if (sc === 'yetenek') { user.fame = 12; user.news[0].text = `${club.name} ile 16 yaşında profesyonel oldun. Basın seni "yılın harika çocuğu" ilan etti!`; }
+  if (sc === 'tecrubeli') { user.fame = 30; user.money = 150_000; user.managerRel = 62; user.teamRel = 60; user.news[0].text = `${club.name} ile 2 yıllık sözleşme: tecrübenle takımın lokomotifi olacaksın.`; }
+  if (sc === 'kendi') { user.fans = 65; user.teamRel = 62; user.managerRel = 60; user.news[0].text = `${club.name} kuruldu! Kurucu oyuncu olarak bu kulübü zirveye taşıma hayalin başladı.`; }
   const maxWeek = Math.max(...Object.values(ls).map((s) => s.rounds));
   const world: World = {
     version: SAVE_VERSION, seed, rng: rng.s, season, week: 1, maxWeek, players, clubs, leagues, ls, nextId,
@@ -128,6 +158,7 @@ export function generateWorld(nc: NewCareer): World {
   ensureLocker(world);
   ensureLife(world);
   ensureMarket(world);
+  ensureChronicle(world).scenario = sc;
   return world;
 }
 

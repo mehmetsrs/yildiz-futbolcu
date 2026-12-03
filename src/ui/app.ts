@@ -9,6 +9,8 @@ export const app = {
   slot: 1,
   tab: 'home',
   cleanup: null as null | (() => void),
+  /** hızlı mod (kaydedilmez) */
+  quick: null as null | 'penalti',
 };
 
 type Screen = () => HTMLElement;
@@ -20,7 +22,7 @@ export function show(screen: Screen): void {
 }
 
 export async function autosave(silent = true): Promise<void> {
-  if (!app.world) return;
+  if (!app.world || app.quick) return;
   try {
     const r = await saveWorld(app.world, app.slot);
     if (!silent) toast(r.idb ? `Slot ${app.slot} kaydedildi.` : `Slot ${app.slot} kaydedildi (yedek depolama).`, 'good');

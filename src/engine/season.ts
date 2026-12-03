@@ -17,6 +17,7 @@ import { seasonAwards } from './awards';
 import { lockerWeek, seasonResetLocker } from './locker';
 import { lifeWeek, lifeAfterMatch, injuryMul, userInjury, preseason, ensureLife } from './life';
 import type { Award } from '../core/types';
+import { chronicleWeek, chronicleSeasonEnd } from './chronicle';
 import { marketWeek, medRecovery, evaluateGoals, resolveBuyOption, applyPreAgreement, updateCoefficients, facilityInvestments, financialDrift, setGoals, ensureMarket } from './market';
 
 export function userFixture(w: World): { fx: Fixture; league: League } | null {
@@ -35,6 +36,7 @@ export function playWeek(w: World, opts: { userMatchPlayed?: boolean } = {}): vo
   const uf = userFixture(w);
   const me = userPlayer(w);
   const appsBefore = me.s.apps;
+  const goalsBefore = me.s.goals;
   // önce milli maçlar ve kupa maçları (kullanıcının canlı oynadıkları zaten işlenmiş olur)
   nationalWeek(w, rng);
   cupWeek(w, rng);
@@ -84,6 +86,7 @@ export function playWeek(w: World, opts: { userMatchPlayed?: boolean } = {}): vo
     if (offs.length) { w.user.offers.push(...offs); addNews(w, `Devre arası transfer dönemi: ${offs.length} yeni teklif aldın!`); }
   }
   marketWeek(w, rng);
+  chronicleWeek(w, appsBefore, goalsBefore, !!opts.userMatchPlayed);
   w.user.trainedThisWeek = false;
   w.week++;
   w.rng = rng.s;
@@ -218,6 +221,7 @@ export function endSeason(w: World): SeasonSummary {
   }
   // 3) Kullanıcı sezon kaydı
   w.user.history.push({ season: label, club: sum.user.club, league: sum.user.league, apps: up.s.apps, goals: up.s.goals, assists: up.s.assists, avg: Math.round(sum.user.avg * 100) / 100, ovr: ovr(up), trophies: sum.user.trophies });
+  chronicleSeasonEnd(w, label, sum.user.trophies, aw.list);
   // 4) Yaşlanma + gelişim (kullanıcı dahil HERKES 1 yaş büyür) ve kariyer istatistikleri
   for (const id of Object.keys(w.players).map(Number)) {
     const p = w.players[id];

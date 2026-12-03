@@ -4,6 +4,7 @@ import { setupCups } from '../engine/cups';
 import { ensureLocker } from '../engine/locker';
 import { ensureLife } from '../engine/life';
 import { ensureMarket, migrateSecondTiers } from '../engine/market';
+import { ensureChronicle } from '../engine/chronicle';
 import { setupNational } from '../engine/national';
 import { Rng } from '../core/rng';
 import type { World } from '../core/types';
@@ -134,6 +135,8 @@ export function migrate(w: World): World {
   // v6: Avrupa ikinci ligleri, piyasa, tesisler, katsayı, kulüp hedefleri
   if ((w.version ?? 0) < 6) migrateSecondTiers(w);
   ensureMarket(w);
+  // v7: kariyer tarihçesi
+  ensureChronicle(w);
   w.version = SAVE_VERSION;
   return w;
 }

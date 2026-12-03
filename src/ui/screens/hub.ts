@@ -1,6 +1,6 @@
 import { h, bar, badge, toast, modal } from '../dom';
 import { app, show, autosave } from '../app';
-import { ATTRS, ATTR_TR, POS_TR, seasonLabel, type World, type Offer, type Club, type ClubFacilities } from '../../core/types';
+import { ATTRS, ATTR_TR, POS_TR, seasonLabel, type World, type Offer, type Club, type ClubFacilities, type AlbumCard } from '../../core/types';
 import { money } from '../../core/util';
 import { userPlayer, userClub } from '../../engine/worldGen';
 import { ovr, clubTargetOvr } from '../../engine/ratings';
@@ -17,13 +17,16 @@ import { skipTraining } from '../../engine/drama';
 import { matchImportance } from '../../engine/atmosphere';
 import { SIGS, userSetPieceRank, captainOf } from '../../engine/identity';
 import { saveWorld, exportFile } from '../../storage/saves';
+import { ensureChronicle, FIRSTS, CHALLENGES, timeline } from '../../engine/chronicle';
+import { importRoster, IMPORT_SAMPLE } from '../../engine/importer';
+import { SCENARIOS } from '../../engine/worldGen';
 import { ensureMarket, contractLeft, bosmanWindow, negotiate, forceMove, proposeSwap, GOAL_TR, FAC_TR, goalProgress, trainFacMul, medInjuryMul, rankCountries, coefTotal, risingStars, richestClubs } from '../../engine/market';
 import { Rng } from '../../core/rng';
 import { matchScreen } from './match';
 import { seasonEndScreen } from './seasonEnd';
 import { menuScreen } from './menu';
 
-const TABS: [string, string][] = [['home', '🏠 Ana Sayfa'], ['player', '👤 Oyuncu'], ['league', '🏆 Lig'], ['club', '🏟️ Kulüp'], ['transfer', '✍️ Transfer'], ['locker', '🚪 Soyunma'], ['dev', '🩺 Gelişim'], ['life', '💎 Yaşam'], ['media', '📰 Medya'], ['save', '💾 Kayıt']];
+const TABS: [string, string][] = [['home', '🏠 Ana Sayfa'], ['player', '👤 Oyuncu'], ['league', '🏆 Lig'], ['club', '🏟️ Kulüp'], ['transfer', '✍️ Transfer'], ['locker', '🚪 Soyunma'], ['dev', '🩺 Gelişim'], ['life', '💎 Yaşam'], ['media', '📰 Medya'], ['story', '📖 Tarihçe'], ['save', '💾 Kayıt']];
 
 export function hubScreen(): HTMLElement {
   const w = app.world!;
@@ -31,7 +34,7 @@ export function hubScreen(): HTMLElement {
   const club = userClub(w);
   const content = h('div', { class: 'content' });
   const render = () => {
-    content.replaceChildren(({ home, player, league, club: clubTab, transfer, locker, dev, life, media, save } as Record<string, (w: World) => HTMLElement>)[app.tab](w));
+    content.replaceChildren(({ home, player, league, club: clubTab, transfer, locker, dev, life, media, story, save } as Record<string, (w: World) => HTMLElement>)[app.tab](w));
     tabs.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', (t as HTMLElement).dataset.k === app.tab));
   };
   const tabs = h('nav', { class: 'tabs' }, TABS.map(([k, label]) => h('button', { class: 'tab', 'data-k': k, onclick: () => { app.tab = k; render(); } }, label)));
@@ -611,6 +614,62 @@ function social(w: World): HTMLElement {
 }
 
 // ------------------------------------------------------------------ KAYIT
+// ------------------------------------------------------------------ TARİHÇE (Aşama 7)
+let storyView: 'album' | 'ilkler' | 'rozet' | 'gunluk' | 'tunel' = 'album';
+function miniReplay(c: AlbumCard): HTMLElement {
+  const box = h('div', { class: 'replay' });
+  if (!c.timeline.length) return box;
+  const max = Math.max(90, ...c.timeline.map((g) => g.m));
+  const dots = c.timeline.map((g) => `<circle cx="${Math.round(6 + (g.m / max) * 288)}" cy="${g.mine ? 10 : 26}" r="${g.me ? 6 : 4}" fill="${g.me ? 'var(--accent2)' : g.mine ? 'var(--accent)' : 'var(--bad)'}"><title>${g.m}'</title></circle>`).join('');
+  box.innerHTML = `<svg viewBox="0 0 300 36" role="img" aria-label="Maçın gol zaman çizelgesi"><line x1="6" y1="18" x2="294" y2="18" stroke="var(--line)" stroke-width="2"/><line x1="150" y1="12" x2="150" y2="24" stroke="var(--muted)"/>${dots}</svg>`;
+  return box;
+}
+function formChart(w: World): HTMLElement {
+  const pts = ensureChronicle(w).formLog.filter((f) => f.season === w.season);
+  const box = h('div', { class: 'vchart' });
+  if (pts.length < 2) { box.append(h('p', { class: 'small muted' }, 'Sezon form grafiği maç oynadıkça oluşur.')); return box; }
+  const W = 320, H = 90;
+  const xy = pts.map((f, i) => `${Math.round((i / (pts.length - 1)) * W)},${Math.round(H - ((clampN(f.r, 4, 10) - 4) / 6) * H)}`).join(' ');
+  const y7 = Math.round(H - (3 / 6) * H);
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Sezon form grafiği"><line x1="0" y1="${y7}" x2="${W}" y2="${y7}" stroke="var(--line)" stroke-dasharray="4 4"/><polyline fill="none" stroke="var(--accent2)" stroke-width="2.5" points="${xy}"/></svg>`;
+  box.append(h('div', { class: 'small muted' }, `Maç puanları (kesikli çizgi = 7.0) · ${pts.length} maç`));
+  return box;
+}
+const clampN = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+function story(w: World): HTMLElement {
+  const C = ensureChronicle(w);
+  const tabs = h('div', { class: 'row', style: 'margin-bottom:10px' }, ([['album', '📸 Albüm'], ['ilkler', '⭐ İlkler'], ['rozet', '🎖️ Rozetler'], ['gunluk', '📓 Günlük & Kupürler'], ['tunel', '🕰️ Zaman Tüneli & Rekorlar']] as const)
+    .map(([k, l]) => h('button', { class: `btn small ${storyView === k ? 'on' : ''}`, onclick: () => { storyView = k; rerender(); } }, l)));
+  let body: HTMLElement;
+  if (storyView === 'album') {
+    body = C.album.length ? h('div', { class: 'album' }, C.album.map((c) => h('div', { class: 'card album-card' }, h('div', { class: 'album-icon' }, c.icon), h('b', null, c.title),
+      h('div', { class: 'small muted' }, `${seasonLabel(c.season)} · ${c.week}. hafta${c.opp ? ' · ' + c.opp : ''}`), c.score ? h('div', { class: 'small' }, c.score) : null, h('div', { class: 'small' }, c.text), miniReplay(c))))
+      : h('p', { class: 'muted' }, 'Henüz albümde kart yok. İlk golün, derbi golleri, hat-trickler, son dakika golleri, VAR\'dan dönen kararlar, kupalar ve ödüller burada birer kart olarak saklanır.');
+  } else if (storyView === 'ilkler') {
+    body = h('table', null, Object.entries(FIRSTS).map(([k, label]) => { const f = C.firsts[k]; return h('tr', { class: f ? '' : 'muted' }, h('td', null, f ? '✅' : '⬜'), h('td', null, h('b', null, label)), h('td', { class: 'small' }, f ? `${seasonLabel(f.season)} · ${f.week}. hafta — ${f.text}` : 'henüz değil')); }));
+  } else if (storyView === 'rozet') {
+    body = h('div', { class: 'album' }, CHALLENGES.map((ch) => h('div', { class: `card badge-card ${C.badges[ch.id] ? 'won' : ''}` }, h('div', { class: 'album-icon' }, C.badges[ch.id] ? ch.icon : '🔒'), h('b', null, ch.title), h('div', { class: 'small' }, ch.desc),
+      h('div', { class: 'small muted' }, C.badges[ch.id] ? `Kazanıldı: ${seasonLabel(Number(C.badges[ch.id]))}` : `Ödül: +${ch.fame} şöhret`))));
+  } else if (storyView === 'gunluk') {
+    body = h('div', { class: 'grid2' },
+      h('div', { class: 'card' }, h('h3', null, '📓 Kariyer Günlüğü'), C.diary.length ? C.diary.slice().reverse().map((d) => h('div', null, h('b', null, seasonLabel(d.season)), h('ul', { class: 'news' }, d.entries.slice().reverse().map((e) => h('li', { class: `small ${e.tone}` }, `${e.week}. hf · ${e.text}`))))) : h('p', { class: 'muted' }, 'Kırılma anları burada birikir.')),
+      h('div', { class: 'card' }, h('h3', null, '🗞️ Gazete Kupürleri'), C.clippings.length ? C.clippings.slice(0, 40).map((m) => h('div', { class: `clip ${m.tone}` }, h('div', { class: 'small muted' }, `${m.paper} · ${seasonLabel(m.season)} ${m.week}. hafta`), h('b', null, m.title), h('div', { class: 'small' }, m.sub))) : h('p', { class: 'muted' }, 'Hakkındaki manşetler kesilip burada saklanır.')));
+  } else {
+    const r = C.records;
+    const p = userPlayer(w);
+    body = h('div', { class: 'grid2' },
+      h('div', { class: 'card' }, h('h3', null, '📈 Sezon Formu'), formChart(w)),
+      h('div', { class: 'card scroll-x', style: 'grid-column:span 2' }, h('h3', null, '🏛️ Kişisel Müze & Rekorlar'),
+        h('table', null, ([['Kariyer', `${p.c.apps + p.s.apps} maç · ${p.c.goals + p.s.goals} gol · ${p.c.assists + p.s.assists} asist`], ['Bir sezonda en çok gol', r.seasonGoals], ['Bir maçta en çok gol', r.matchGoals], ['En yüksek maç puanı', r.bestRating || '-'],
+          ['En uzun gol serisi', `${r.scoringStreak} maç`], ['Derbi golleri', r.derbyGoals], ['Avrupa golleri', r.euroGoals], ['Oynanan final', r.finals], ['En yüksek piyasa değeri', money(r.maxValue)], ['En pahalı transferin', r.maxFee ? money(r.maxFee) : '-'],
+          ['Kupalar', p.trophies.length], ['Rozetler', `${Object.keys(C.badges).length}/${CHALLENGES.length}`], ['Başlangıç', `${C.startClub} (${C.scenario ? SCENARIOS[C.scenario].label : ''})`]] as [string, string | number][])
+          .map(([a, b]) => h('tr', null, h('td', { class: 'small' }, a), h('td', null, h('b', null, String(b))))))),
+      h('div', { class: 'card', style: 'grid-column:1/-1' }, h('h3', null, '🕰️ Kariyer Zaman Tüneli'),
+        h('div', { class: 'tl' }, timeline(w).map((t) => h('div', { class: 'tl-item' }, h('div', { class: 'tl-season' }, t.label), h('ul', { class: 'news' }, t.items.map((x) => h('li', { class: 'small' }, x))))))));
+  }
+  return h('div', null, tabs, body);
+}
+
 function save(w: World): HTMLElement {
   return h('div', { class: 'card' }, h('h3', null, `Kayıt Yönetimi — Slot ${app.slot}`),
     h('p', { class: 'small muted' }, 'Her hafta ve sezon sonunda otomatik kayıt yapılır (IndexedDB + localStorage yedek). İnternet gerekmez.'),
@@ -618,5 +677,23 @@ function save(w: World): HTMLElement {
       h('button', { class: 'btn primary', onclick: () => autosave(false) }, '💾 Şimdi Kaydet'),
       h('button', { class: 'btn', onclick: async () => { await saveWorld(w, app.slot, 'backup'); toast('Yedek kopya oluşturuldu.', 'good'); } }, '🗂️ Yedek Kopya Al'),
       h('button', { class: 'btn', onclick: () => exportFile(w) }, '⬇️ Dosyaya Aktar'),
-      h('button', { class: 'btn', onclick: async () => { await autosave(); show(menuScreen); } }, '🏠 Ana Menü')));
+      h('button', { class: 'btn', onclick: async () => { await autosave(); show(menuScreen); } }, '🏠 Ana Menü')),
+    importBox(w));
+}
+
+function importBox(w: World): HTMLElement {
+  const ta = h('textarea', { rows: '7', style: 'width:100%;font-family:monospace', placeholder: IMPORT_SAMPLE }) as HTMLTextAreaElement;
+  const out = h('div', { class: 'small' });
+  const fileIn = h('input', { type: 'file', accept: '.csv,.json,.txt,text/csv,application/json', style: 'display:none' }) as HTMLInputElement;
+  fileIn.addEventListener('change', async () => { const f = fileIn.files?.[0]; if (f) ta.value = await f.text(); });
+  return h('div', { class: 'card', style: 'background:var(--panel2);margin-top:14px' }, h('h3', null, '📥 Kadro ve İsim Güncellemesi (JSON / CSV)'),
+    h('p', { class: 'small muted' }, 'Transfer dönemlerinden sonra kadroları kendin güncelleyebilirsin. CSV: Kulüp;Ad Soyad;POZ;DoğumYılı;Ülke;OVR · kulüp adı değiştirmek için: #kulup;Eski Ad;Yeni Ad;KISA · JSON: { players: [...], clubs: [...] }. Var olan oyuncu güncellenir/transfer edilir, yoksa eklenir.'),
+    ta, h('div', { class: 'row', style: 'margin-top:8px' },
+      h('button', { class: 'btn small', onclick: () => fileIn.click() }, '📂 Dosya seç'), fileIn,
+      h('button', { class: 'btn small', onclick: () => { ta.value = IMPORT_SAMPLE; } }, 'Örnek'),
+      h('button', { class: 'btn primary small', onclick: () => {
+        const r = importRoster(w, ta.value);
+        out.replaceChildren(h('p', null, `✅ ${r.updated} güncellendi · ${r.added} eklendi · ${r.moved} transfer · ${r.renamed} kulüp adı`), r.errors.length ? h('ul', { class: 'news' }, r.errors.slice(0, 12).map((e) => h('li', { class: 'bad' }, e))) : '');
+        if (r.updated + r.added + r.renamed) { autosave(); toast('Kadro güncellemesi uygulandı.', 'good'); }
+      } }, 'Uygula')), out);
 }
