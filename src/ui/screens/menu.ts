@@ -10,7 +10,7 @@ import { LEAGUE_SEEDS } from '../../data/leagues';
 import { slug } from '../../core/util';
 
 /** Kaydedilmeyen hızlı mod: büyük bir kulüpte tecrübeli oyuncu olarak tek maçlık penaltı düellosu. */
-function quickDuel(): void {
+function quickDuel(mode: 'penalti' | 'frikik'): void {
   const big = LEAGUE_SEEDS.filter((l) => l.tier === 1).flatMap((l) => l.clubs).filter((c) => c.rep >= 78).map((c) => slug(c.name));
   for (let i = 0; i < 12; i++) {
     const clubId = big[Math.floor(Math.random() * big.length)];
@@ -18,7 +18,7 @@ function quickDuel(): void {
     w.user.reports = [];
     if (!pendingMatch(w)) continue;
     app.world = w;
-    app.quick = 'penalti';
+    app.quick = mode;
     show(matchScreen);
     return;
   }
@@ -74,7 +74,8 @@ export function menuScreen(): HTMLElement {
       })),
     h('div', { class: 'row', style: 'margin-top:12px' },
       h('button', { class: 'btn', onclick: () => fileIn.click() }, '📂 Dosyadan Kayıt Yükle'), fileIn,
-      h('button', { class: 'btn gold', onclick: quickDuel }, '⚡ Hızlı Mod: Penaltı Düellosu')),
+      h('button', { class: 'btn gold', onclick: () => quickDuel('penalti') }, '⚡ Hızlı Mod: Penaltı Düellosu'),
+      h('button', { class: 'btn gold', onclick: () => quickDuel('frikik') }, '🎯 Hızlı Mod: Frikik Düellosu')),
     h('p', { class: 'small muted', style: 'margin-top:18px' },
       'Kontroller: Topa basılı tutup sürükle → şut (uzunluk = güç, kavisli çizim = falso). Takım arkadaşına dokun → pas. Boş sahaya dokun/sürükle → koş. ',
       'Klavye: ', h('span', { class: 'kbd' }, 'WASD'), ' koş · ', h('span', { class: 'kbd' }, 'Boşluk'), ' (basılı tut) fareye şut · ', h('span', { class: 'kbd' }, 'Q/E'), ' falso · ',

@@ -11,7 +11,7 @@ export const app = {
   tab: 'home',
   cleanup: null as null | (() => void),
   /** hızlı mod (kaydedilmez) */
-  quick: null as null | 'penalti',
+  quick: null as null | 'penalti' | 'frikik',
   /** özel maç (jübile) */
   special: null as null | PendingMatch,
 };

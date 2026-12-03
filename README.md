@@ -7,7 +7,7 @@ mevcut oyunun kopyası değildir.)
 ```bash
 npm install        # yalnızca geliştirme araçları (çalışma zamanı bağımlılığı YOK)
 npm run dev        # geliştirme sunucusu
-npm test           # 101 birim/entegrasyon testi (motor, maç, VAR, kayıt, denge, Aşama 2–8)
+npm test           # 103 birim/entegrasyon testi (motor, maç, VAR, kayıt, denge, Aşama 2–8)
 npm run build      # dist/ — statik, çevrimdışı PWA (Service Worker dahil)
 ```
 
@@ -175,6 +175,10 @@ yorumcularında (eski hakem yorumcu) özetlenir.
   yansır; hedef tutmazsa kovulursun), sportif direktör (yıldız transferi / tesis / altyapı), altyapı antrenörü (keşfettiğin gençler A takıma çıkar),
   TV yorumcusu, milli takım elçisi veya sakin emeklilik finali. Dünya sen emekliyken de yaşamaya devam eder.
 
+## 6i. Ek: Frikik düellosu (hızlı mod)
+- Ana menüden **🎯 Frikik Düellosu**: iki takım sırayla barajlı serbest vuruş kullanır (5'er atış, eşitlikte ani ölüm).
+  Atış sırası takımın frikikçilerine göre belirlenir; sıra sana gelince barajın üstünden kavisli çizgiyle vurursun. Kaydedilmez.
+
 ## 7. Yol haritası (sonraki aşamalar)
 
 **Aşama 2 — Maç derinliği ve saha koşulları** ✅ (kalanlar: kaleci kariyeri, savunma anları, interaktif korner)
@@ -219,7 +223,7 @@ yorumcularında (eski hakem yorumcu) özetlenir.
 - Avrupa liglerinde de alt lig / küme düşme.
 - **Yaşayan tarih:** yıllar içinde kulüplerin finansal güç değişimi, yeni nesil yıldızların yükselişi, eski yıldızların emekliliği; lig şampiyonları, gol kralları ve kulüp tarihçesinin kendiliğinden yazılması (temeli bu sürümde var: yaşlanma, altyapı, emeklilik arşivi).
 
-**Aşama 7 — Modlar, kişiselleştirme ve tarihçe** ✅ (kalanlar: kısa sezon modu, frikik düellosu, yarı 3B stadyum)
+**Aşama 7 — Modlar, kişiselleştirme ve tarihçe** ✅ (kalanlar: kısa sezon modu, yarı 3B stadyum)
 - Başlangıç senaryoları (alt ligden genç, yüksek potansiyelli yetenek, tecrübeli isim), kendi kulübünü kur modu.
 - JSON/CSV ile kadro ve isim güncellemesi (içe aktarım ekranı).
 - **Kariyer Albümü:** unutulmaz anlar ayrı kartlar olarak saklanır (şampiyonluğu getiren son dakika golü, derbide hat-trick, VAR'dan dönen karar, ilk milli gol) — tarih, rakip, skor ve mini tekrar ile.

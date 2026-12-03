@@ -57,7 +57,7 @@ export function matchScreen(): HTMLElement {
     // ?so=1 → golsüz maç (uzatma + penaltı akışını test etmek için)
     if (new URLSearchParams(location.search).get('so')) { lm.lambdas = [0, 0]; lm.momentMinutes = []; }
   }
-  if (app.quick === 'penalti') lm.quickShootout();
+  if (app.quick) lm.quickShootout(app.quick === 'frikik');
   r.setConditions(lm.cond);
   r.armband = lm.captain;
   const audio = new CrowdAudio();
@@ -180,7 +180,7 @@ export function matchScreen(): HTMLElement {
       case 'chance': audio.groan(); r.excite = Math.min(1, r.excite + 0.3); return false;
       case 'invader': r.startInvader(); mode = 'hold'; holdT = 6; return true;
       case 'et': audio.referee(2, true); bigFlash('UZATMALAR!'); mode = 'hold'; holdT = 2.5; homeAtt = !homeAtt; return true;
-      case 'shootout': audio.referee(3, true); bigFlash('PENALTILAR!'); mode = 'shootout'; setTimeout(startKick, 1600); shootoutControls(); renderTracker(); return true;
+      case 'shootout': audio.referee(3, true); bigFlash(lm.fkDuel ? 'FRİKİK DÜELLOSU!' : 'PENALTILAR!'); mode = 'shootout'; setTimeout(startKick, 1600); shootoutControls(); renderTracker(); return true;
       case 'half': audio.referee(2, true); bigFlash(lm.half >= 4 ? 'UZATMA DEVRESİ' : 'DEVRE ARASI'); mode = 'hold'; holdT = 2.5; homeAtt = !homeAtt; return true;
       case 'full': audio.referee(3, true); endMatch(); return true;
       case 'moment': startMoment(ev.kind); return true;
@@ -209,11 +209,11 @@ export function matchScreen(): HTMLElement {
       return h('div', { class: 'so-row' }, h('b', null, c.short), ...dots, h('b', { class: 'so-score' }, String(so.score[side === 'home' ? 0 : 1])));
     };
     const k = lm.nextKicker();
-    overlay.replaceChildren(h('div', { class: 'so-ui' }, h('div', { class: 'so-head' }, '⚽ PENALTI ATIŞLARI'), row('home'), row('away'),
-      k ? h('div', { class: 'so-next' }, k.isUser ? '👉 Sıra sende! Köşeyi seç, sürükle ve bırak.' : `Sıradaki: ${k.taker?.ln ?? '?'} (${(k.side === 'home' ? home : away).short})`) : null));
+    overlay.replaceChildren(h('div', { class: 'so-ui' }, h('div', { class: 'so-head' }, lm.fkDuel ? '🎯 FRİKİK DÜELLOSU' : '⚽ PENALTI ATIŞLARI'), row('home'), row('away'),
+      k ? h('div', { class: 'so-next' }, k.isUser ? (lm.fkDuel ? '👉 Sıra sende! Barajın üstünden kavisli çiz.' : '👉 Sıra sende! Köşeyi seç, sürükle ve bırak.') : `Sıradaki: ${k.taker?.ln ?? '?'} (${(k.side === 'home' ? home : away).short})`) : null));
   }
   function shootoutControls() {
-    controls.replaceChildren(h('button', { class: 'btn small', onclick: () => { st = null; lm.simulateShootout(skillsOf(lm.user).shooting / 120 + 0.05); r.col.userTeam = lm.userSide; renderTracker(); endMatch(); } }, '⏩ Atışları simüle et'),
+    controls.replaceChildren(h('button', { class: 'btn small', onclick: () => { st = null; lm.simulateShootout(lm.fkDuel ? skillsOf(lm.user).shooting / 300 + 0.05 : skillsOf(lm.user).shooting / 120 + 0.05); r.col.userTeam = lm.userSide; renderTracker(); endMatch(); } }, '⏩ Atışları simüle et'),
       h('div', { class: 'hint' }, 'Takım arkadaşların ve rakipler sırayla atıyor. Sıra sana gelince kontrol sende.'));
   }
   function startKick() {
@@ -224,8 +224,9 @@ export function matchScreen(): HTMLElement {
     r.col.userTeam = k.side;
     const t = k.taker;
     r.takerLabel = k.isUser ? null : t.ln;
-    st = createMoment('penalty', 'ST', k.isUser ? lm.momentSkills('penalty') : { ...skillsOf(t), fit: 100, flow: 0 }, (Math.abs(t.id) % 30) + 1, t.ln, [], [], lm.shootoutKeeper(k.side), (w.rng ^ (lm.shootout!.kicks.length * 977) ^ Math.floor(performance.now())) | 0, lm.momentCond);
-    stKind = 'penalty';
+    const kk: MomentKind = lm.fkDuel ? 'freekick' : 'penalty';
+    st = createMoment(kk, 'ST', k.isUser ? lm.momentSkills(kk) : { ...skillsOf(t), fit: 100, flow: 0 }, (Math.abs(t.id) % 30) + 1, t.ln, [], lm.fkDuel ? lm.shootoutWall(k.side) : [], lm.shootoutKeeper(k.side), (w.rng ^ (lm.shootout!.kicks.length * 977) ^ Math.floor(performance.now())) | 0, lm.momentCond);
+    stKind = kk;
     doneT = 0;
     soAi = !k.isUser;
     soShot = false;
@@ -234,6 +235,15 @@ export function matchScreen(): HTMLElement {
   }
   const aiShoot = () => {
     if (!st) return;
+    if (lm.fkDuel) {
+      // YZ frikiği: kalecinin uzak köşesine, barajın üstünden falsolu
+      const corner = st.ball.x < 34 ? 1 : -1;
+      const side = Math.random() < 0.7 ? corner : -corner;
+      const tx = 34 + side * (2.6 + Math.random() * 0.9);
+      userShoot(st, { dirX: tx - st.ball.x, dirY: -0.2 - st.ball.y, power: 0.6 + Math.random() * 0.3, curve: -side * (0.25 + Math.random() * 0.45), chip: false });
+      soShot = true;
+      return;
+    }
     const side = Math.random() < 0.5 ? -1 : 1;
     const tx = 34 + side * (1.2 + Math.random() * 2.3) * (Math.random() < 0.15 ? 0.1 : 1);
     const ty = -0.2;
@@ -248,7 +258,7 @@ export function matchScreen(): HTMLElement {
     r.takerLabel = null;
     if (k) {
       if (scored) { if (k.side === lm.userSide) audio.roar(); else audio.groan(); } else if (k.side === lm.userSide) audio.groan(); else audio.roar();
-      bigFlash(scored ? 'GOL!' : k.user ? 'KAÇTI…' : 'KURTARDI / KAÇTI!');
+      bigFlash(scored ? 'GOL!' : k.user ? 'KAÇTI…' : lm.fkDuel ? 'BARAJ / KURTARIŞ!' : 'KURTARDI / KAÇTI!');
     }
     renderTracker();
     if (lm.shootout?.done) {
@@ -265,7 +275,7 @@ export function matchScreen(): HTMLElement {
   function skipToEnd() {
     let guard = 0;
     while (!lm.finished && guard++ < 500) {
-      if (lm.shootout) { if (!lm.shootout.done) lm.simulateShootout(skillsOf(lm.user).shooting / 120 + 0.05); r.col.userTeam = lm.userSide; break; }
+      if (lm.shootout) { if (!lm.shootout.done) lm.simulateShootout(lm.fkDuel ? skillsOf(lm.user).shooting / 300 + 0.05 : skillsOf(lm.user).shooting / 120 + 0.05); r.col.userTeam = lm.userSide; break; }
       lm.tick();
       while (lm.queue.length) {
         const ev = lm.queue.shift()!;

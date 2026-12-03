@@ -74,6 +74,8 @@ export class LiveMatch {
   added = [0, 0, 0, 0];
   readonly opts: MatchOpts;
   shootout: Shootout | null = null;
+  /** Hızlı mod: penaltı yerine frikik düellosu. */
+  fkDuel = false;
   /** Maç anahtarı (röportaj eşleşmesi). */
   key = '';
   momentLog: MomentLogItem[] = [];
@@ -697,27 +699,30 @@ export class LiveMatch {
 
   // ---------------------------------------------------------------- PENALTI ATIŞLARI
   /** Hızlı mod: maç doğrudan penaltı düellosuyla başlar (kullanıcı atıcılar arasında). */
-  quickShootout(): void {
+  quickShootout(freekick = false): void {
+    this.fkDuel = freekick;
     this.status = 'start';
     this.userOn = true;
     this.lambdas = [0, 0];
     this.momentMinutes = [];
     this.half = 4;
     this.minute = 120;
-    this.say(120, 'HIZLI MOD — Penaltı düellosu! Kazanan kupayı kaldırır.', undefined, true);
+    this.say(120, freekick ? 'HIZLI MOD — Frikik düellosu! Herkes barajın üstünden 5 atış; kazanan kupayı kaldırır.' : 'HIZLI MOD — Penaltı düellosu! Kazanan kupayı kaldırır.', undefined, true);
     this.startShootout();
   }
   private startShootout() {
     const order = (lu: Lineup, side: Side): Player[] => {
       const onPitch = lu.xi.filter((p) => p.pos !== 'GK' && !(this.cards.some((c) => c.pid === p.id && c.kind !== 'Y')));
       if (side === this.userSide && this.userOn && !onPitch.some((p) => p.id === this.user.id)) onPitch.push(this.user);
-      if (side === this.userSide && !this.userOn) return setPieceOrder(this.w, onPitch.filter((p) => !p.user), 'pen');
-      return setPieceOrder(this.w, onPitch, 'pen');
+      const kind = this.fkDuel ? 'fk' : 'pen';
+      if (side === this.userSide && !this.userOn) return setPieceOrder(this.w, onPitch.filter((p) => !p.user), kind);
+      return setPieceOrder(this.w, onPitch, kind);
     };
     const first: Side = this.rng.chance(0.5) ? 'home' : 'away';
     this.shootout = { first, order: { home: order(this.hl, 'home'), away: order(this.al, 'away') }, idx: { home: 0, away: 0 }, kicks: [], score: [0, 0], done: false };
     this.queue.push({ type: 'shootout', minute: this.minute });
-    this.say(this.minute, `Uzatmalar da ${this.hg}-${this.ag} bitti — PENALTI ATIŞLARI! Yazı-turayı ${(first === 'home' ? this.home : this.away).short} kazandı, ilk atış onlarda.`, undefined, true);
+    if (this.fkDuel) this.say(this.minute, `Yazı-turayı ${(first === 'home' ? this.home : this.away).short} kazandı, ilk frikik onlarda.`, undefined, true);
+    else this.say(this.minute, `Uzatmalar da ${this.hg}-${this.ag} bitti — PENALTI ATIŞLARI! Yazı-turayı ${(first === 'home' ? this.home : this.away).short} kazandı, ilk atış onlarda.`, undefined, true);
   }
 
   /** Sıradaki atıcı (null: atışlar bitti). */
@@ -743,7 +748,7 @@ export class LiveMatch {
     if (k.isUser) {
       if (scored) { this.addFlow(15); this.us.adj += 0.2; } else { this.us.adj -= 0.4; this.addFlow(-25); }
     }
-    this.say(this.minute, `Penaltı ${so.kicks.length}: ${kick.name} (${(k.side === 'home' ? this.home : this.away).short}) ${scored ? 'GOL ✓' : 'KAÇIRDI ✗'} — ${so.score[0]}-${so.score[1]}`, k.side, k.isUser);
+    this.say(this.minute, `${this.fkDuel ? 'Frikik' : 'Penaltı'} ${so.kicks.length}: ${kick.name} (${(k.side === 'home' ? this.home : this.away).short}) ${scored ? 'GOL ✓' : 'KAÇIRDI ✗'} — ${so.score[0]}-${so.score[1]}`, k.side, k.isUser);
     // bitiş: ilk 5'er atış içinde yetişilemez fark veya ani ölümde eşit atışta fark
     const kh = so.idx.home, ka = so.idx.away;
     const [sh, sa] = so.score;
@@ -753,7 +758,7 @@ export class LiveMatch {
     if (kh === 5 && ka === 5 && sh !== sa) so.done = true;
     if (so.done) {
       const won = (sh > sa) === (this.userSide === 'home');
-      this.say(this.minute, `${(sh > sa ? this.home : this.away).name} penaltılarda ${Math.max(sh, sa)}-${Math.min(sh, sa)} kazandı!`, sh > sa ? 'home' : 'away', true);
+      this.say(this.minute, `${(sh > sa ? this.home : this.away).name} ${this.fkDuel ? 'frikik düellosunu' : 'penaltılarda'} ${Math.max(sh, sa)}-${Math.min(sh, sa)} kazandı!`, sh > sa ? 'home' : 'away', true);
       if (this.status !== 'out') this.w.user.fans = clamp(this.w.user.fans + (won ? 3 : -1), 0, 100);
     }
     return kick;
@@ -764,6 +769,10 @@ export class LiveMatch {
     const gkLu = side === 'home' ? this.al : this.hl;
     const g = gkLu.xi.find((p) => p.pos === 'GK');
     const sudden = (this.shootout?.kicks.length ?? 0) >= 10 ? 0.03 : 0;
+    if (this.fkDuel) {
+      const f = taker ? taker.a[A.technique] + taker.a[A.shooting] + (taker.sig === 'frikik' ? 25 : 0) : 120;
+      return clamp(0.24 + (f - 130) / 600 - ((g?.a[A.goalkeeping] ?? 60) - 60) / 900, 0.1, 0.5);
+    }
     const t = taker ? taker.a[A.shooting] + taker.a[A.composure] + (taker.sig === 'penalti' ? 12 : 0) : 120;
     return clamp(0.75 + (t - 130) / 500 - ((g?.a[A.goalkeeping] ?? 60) - 60) / 700 - sudden, 0.5, 0.93);
   }
@@ -780,10 +789,16 @@ export class LiveMatch {
 
   /** Senaryolar için takım arkadaşı / rakip bilgisi. */
   /** Penaltı atışında savunan takımın kalecisi. */
+  /** Frikik düellosunda barajı kuran savunan takım. */
+  shootoutWall(kickSide: Side): DefInfo[] {
+    const lu = kickSide === 'home' ? this.al : this.hl;
+    return lu.xi.filter((p) => p.pos !== 'GK').slice(0, 6).map((p) => ({ num: (p.id % 30) + 1, name: p.ln, ovr: ovr(p) }));
+  }
   shootoutKeeper(kickSide: Side): DefInfo {
     const lu = kickSide === 'home' ? this.al : this.hl;
     const g = lu.xi.find((p) => p.pos === 'GK') ?? lu.xi[0];
-    return { num: 1, name: g ? g.ln : 'Kaleci', ovr: g ? ovr(g) : 50 };
+    // frikik düellosunda kaleci barajın arkasında kör kalır: atışlar daha dengeli olsun
+    return { num: 1, name: g ? g.ln : 'Kaleci', ovr: Math.round((g ? ovr(g) : 50) * (this.fkDuel ? 0.5 : 1)) };
   }
 
   momentCast(): { mates: MateInfo[]; defs: DefInfo[]; gk: DefInfo } {
