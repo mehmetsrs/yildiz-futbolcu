@@ -7,7 +7,7 @@ mevcut oyunun kopyası değildir.)
 ```bash
 npm install        # yalnızca geliştirme araçları (çalışma zamanı bağımlılığı YOK)
 npm run dev        # geliştirme sunucusu
-npm test           # 93 birim/entegrasyon testi (motor, maç, VAR, kayıt, denge, Aşama 2–7)
+npm test           # 101 birim/entegrasyon testi (motor, maç, VAR, kayıt, denge, Aşama 2–8)
 npm run build      # dist/ — statik, çevrimdışı PWA (Service Worker dahil)
 ```
 
@@ -164,6 +164,17 @@ yorumcularında (eski hakem yorumcu) özetlenir.
 - Paketleme notu: uygulama PWA olarak kurulabilir; Android/iOS paketi için `npm i @capacitor/core @capacitor/cli && npx cap init && npx cap add android`
   (`webDir: dist`) yeterlidir — internet gerektirmediği için ek ayar gerekmez. (Yarı 3B stadyum görünümü bu sürümde yok.)
 
+## 6h. Aşama 8 — tamamlandı (v8)
+- **Efsane statüsü** (`engine/legacy.ts`): kulüp / lig / milli efsane puanı — sadakat (art arda sezonlar, düşmede kalmak), maç/gol/asist,
+  kupalar, derbi/final anları, bireysel ödüller ve taraftar bağı. Seviyeler: Kariyer Oyuncusu → Sevilen İsim → Kulüp İkonu → EFSANE.
+- **Jübile maçı** (oynanabilir): efsane kulübün vs "Yıldızlar Karması" (eski takım arkadaşları + yıldız veteranlar); dolu tribün, mozaik ve pankart,
+  forma numaran dakikasında ayakta alkış, 88. dakikada son penaltı. İstatistiğe yazılmaz, albüme veda kartı eklenir.
+- **Onurlar**: müzede köşe, forma numarasının emekliye ayrılması, tribüne/altyapı tesislerine isim, heykel. **Kariyer Efsane Kartı**.
+- **Kariyer Filmi**: sezon sezon günlük, albüm, ilkler ve kupürlerden otomatik akan kronolojik sunum.
+- **Futbol sonrası**: şöhret, liderlik, ilişkiler ve kulüp bağlılığına göre teklifler — teknik direktör (sezon felsefesi oyuncuların form/moraline
+  yansır; hedef tutmazsa kovulursun), sportif direktör (yıldız transferi / tesis / altyapı), altyapı antrenörü (keşfettiğin gençler A takıma çıkar),
+  TV yorumcusu, milli takım elçisi veya sakin emeklilik finali. Dünya sen emekliyken de yaşamaya devam eder.
+
 ## 7. Yol haritası (sonraki aşamalar)
 
 **Aşama 2 — Maç derinliği ve saha koşulları** ✅ (kalanlar: kaleci kariyeri, savunma anları, interaktif korner)
@@ -219,7 +230,7 @@ yorumcularında (eski hakem yorumcu) özetlenir.
 - Kulüp/oyuncu müzesi, rekorlar, "Kariyer Zaman Tüneli", sezonluk form grafiği.
 - Capacitor ile Android/iOS paketleme, daha gelişmiş (yarı 3B) stadyum görünümü.
 
-**Aşama 8 — Efsane statüsü, jübile ve futbol sonrası hayat**
+**Aşama 8 — Efsane statüsü, jübile ve futbol sonrası hayat** ✅
 - **Efsane statüsü** (Kulüp / Lig / Milli Efsane): sadakat (aynı kulüpte yıllar, zor dönemde ayrılmamak), kulüp rekorları (gol/asist/maç), kupalar ve bireysel ödüller, kritik anlar (derbi golleri, şampiyonluk maçları, finaller) ve taraftar bağı puanlanır.
 - **Jübile maçı:** eski takım arkadaşları ve efsanelerden oluşan "Yıldızlar Karması"na karşı oynanabilir veda maçı; forma numarası dakikasında tribünlerin ayağa kalkması, özel koreografi/pankart mesajları, son penaltı/frikik ve son gol şansı.
 - **Onurlar:** forma numarasının emekliye ayrılması, stadyum/tesis/altyapı köşesine isim, kulüp müzesinde yer, **Kariyer Efsane Kartı**.

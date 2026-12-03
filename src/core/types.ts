@@ -204,7 +204,7 @@ export interface LegacyState {
   retiredNumber: number | null;
   honours: string[];
   card: { club: string; clubScore: number; leagueScore: number; nationScore: number; tier: string } | null;
-  post: { role: 'teknik' | 'sportif' | 'altyapi' | 'yorumcu' | 'elci' | 'emekli'; club: string | null; since: number; seasons: { season: number; text: string; ok: boolean }[]; rating: number } | null;
+  post: { role: 'teknik' | 'sportif' | 'altyapi' | 'yorumcu' | 'elci' | 'emekli'; club: string | null; since: number; seasons: { season: number; text: string; ok: boolean }[]; rating: number; phil?: string } | null;
 }
 
 export interface MarketState {

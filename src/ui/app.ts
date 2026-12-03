@@ -1,4 +1,5 @@
 import type { World } from '../core/types';
+import type { PendingMatch } from '../engine/pending';
 import { saveWorld } from '../storage/saves';
 import { toast } from './dom';
 
@@ -11,6 +12,8 @@ export const app = {
   cleanup: null as null | (() => void),
   /** hızlı mod (kaydedilmez) */
   quick: null as null | 'penalti',
+  /** özel maç (jübile) */
+  special: null as null | PendingMatch,
 };
 
 type Screen = () => HTMLElement;

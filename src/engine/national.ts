@@ -92,7 +92,7 @@ const POSES: Pos[] = ['GK', 'GK', 'GK', 'CB', 'CB', 'CB', 'CB', 'FB', 'FB', 'FB'
 export function nationPool(w: World, code: string): Player[] {
   const n = NATIONS[code];
   const target = n?.rating ?? 72;
-  const real = Object.values(w.players).filter((p) => p.nat === code && p.club !== undefined && p.age >= 17);
+  const real = Object.values(w.players).filter((p) => p.nat === code && p.club !== undefined && p.age >= 17 && !(p.user && w.user.retired));
   const good = real.filter((p) => ovr(p) >= target - 12 || p.user).sort((a, b) => ovr(b) - ovr(a)).slice(0, 40);
   const rng = new Rng(hashStr(`${code}-${w.season}`));
   const virt: Player[] = [];

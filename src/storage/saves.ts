@@ -5,6 +5,7 @@ import { ensureLocker } from '../engine/locker';
 import { ensureLife } from '../engine/life';
 import { ensureMarket, migrateSecondTiers } from '../engine/market';
 import { ensureChronicle } from '../engine/chronicle';
+import { ensureLegacy } from '../engine/legacy';
 import { setupNational } from '../engine/national';
 import { Rng } from '../core/rng';
 import type { World } from '../core/types';
@@ -137,6 +138,8 @@ export function migrate(w: World): World {
   ensureMarket(w);
   // v7: kariyer tarihçesi
   ensureChronicle(w);
+  // v8: efsane statüsü
+  ensureLegacy(w);
   w.version = SAVE_VERSION;
   return w;
 }

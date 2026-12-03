@@ -53,6 +53,7 @@ export interface MatchOpts {
   lineups?: [Lineup, Lineup];
   userSide?: Side;
   national?: boolean;
+  jubilee?: boolean; // veda maçı: dolu tribün, numara dakikasında ayakta alkış, son penaltı
 }
 
 export interface ShootoutKick { side: Side; name: string; scored: boolean; user: boolean }
@@ -88,6 +89,7 @@ export class LiveMatch {
   userLeave = 0;
   userFit: number;
   momentMinutes: number[] = [];
+  jubileeMinute = -1;
   queue: LiveEvent[] = [];
   us = { goals: 0, assists: 0, shots: 0, onTarget: 0, dribbles: 0, lost: 0, passes: 0, adj: 0, moments: 0 };
   lambdas: [number, number];
@@ -164,6 +166,16 @@ export class LiveMatch {
     this.isPenTaker = setPieceOrder(w, onPitch, 'pen')[0]?.id === this.user.id;
     this.isFkTaker = setPieceOrder(w, onPitch, 'fk')[0]?.id === this.user.id;
     this.added = [this.rng.int(1, 3), this.rng.int(3, 6), this.rng.int(0, 1), this.rng.int(1, 2)];
+    if (opts.jubilee) {
+      this.atm.attendance = this.home.cap; this.atm.fill = 1; this.atm.flareIntensity = 0.8; this.atm.invaderMinute = null;
+      this.atm.choreo = [{ team: 'home', kind: 'mozaik' }, { team: 'away', kind: 'pankart' }];
+      this.status = 'start'; this.userOn = true;
+      const nums = new Set(this.momentMinutes);
+      for (const m of [12, 33, 57, 74, 88]) nums.add(m);
+      this.momentMinutes = [...nums].sort((a, b) => a - b);
+      this.jubileeMinute = clamp(this.user.id % 30 + 1, 2, 89);
+      this.say(0, `VEDA GECESİ: ${this.home.name} — Yıldızlar Karması. Tribünlerde dev pankart: "TEŞEKKÜRLER ${this.user.ln.toLocaleUpperCase('tr-TR')}!"`, 'home', true);
+    }
     if (opts.label) this.say(0, opts.label);
     this.say(0, `${this.home.stadium} — ${this.atm.attendance.toLocaleString('tr-TR')} seyirci. ${this.imp.tags.join(' · ') || 'Lig maçı'}`);
     for (const t of runLines) this.say(0, t);
@@ -238,7 +250,7 @@ export class LiveMatch {
     if (this.userOn) {
       this.userFit = clamp(this.userFit - 0.32 * (1.35 - this.user.a[A.stamina] / 160) * this.cond.fatigueMul * TACTIC_FX[this.tactic[this.userSide]][2] * (this.role === 'serbest' || this.role === 'derin' ? 1.08 : 1), 5, 100);
       if (this.userFit < 28 && eff > 60 && this.rng.chance(0.08)) this.subOff(m, 'Yorgunluk nedeniyle oyundan alındın.');
-      else if (this.rng.chance(0.0011 * this.cond.injuryMul * injuryMul(this.w) * (1 + (60 - Math.min(60, this.userFit)) / 20))) {
+      else if (!this.opts.jubilee && this.rng.chance(0.0011 * this.cond.injuryMul * injuryMul(this.w) * (1 + (60 - Math.min(60, this.userFit)) / 20))) {
         this.user.inj = userInjury(this.w, this.rng);
         this.subOff(m, `Sakatlandın: ${this.user.inj.name} (${this.user.inj.weeks} hafta). Sedyeyle oyundan çıkıyorsun...`);
       }
@@ -256,9 +268,10 @@ export class LiveMatch {
       this.queue.push({ type: 'flares', minute: m, team: t });
       this.say(m, `${(t === 'home' ? this.home : this.away).short} tribününde meşaleler yakıldı! Duman sahayı kapladı.`, t);
     }
+    if (this.opts.jubilee && eff === this.jubileeMinute && this.once('jub')) this.say(m, `${this.jubileeMinute}. dakika: forma numaran! Bütün stadyum ayağa kalktı, alkışlar dakikalarca sürüyor...`, 'home', true);
     // kullanıcı anı
     if (this.userOn && this.momentMinutes.includes(eff) && this.half === this.halfOf(eff) && this.once('m' + eff)) {
-      const kind = this.pickMomentKind();
+      const kind = this.opts.jubilee && eff === 88 ? 'penalty' : this.pickMomentKind();
       this.us.moments++;
       this.queue.push({ type: 'moment', minute: m, kind });
       this.say(m, kind === 'freekick' ? 'Tehlikeli bölgede serbest vuruş — top sende!' : kind === 'header' ? 'Kanattan orta geliyor... kafa vuruşuna hazırlan!' : 'Top ayağında! Pozisyonu değerlendir.', this.userSide);
@@ -675,7 +688,7 @@ export class LiveMatch {
     u.lastReport = report;
     lifeAfterMatch(w, this.minutesPlayed, rating, this.momentLog);
     afterUserMatch(w, report, this.key, this.goals, this.myLineup.xi.map((x) => x.id).filter((id) => id !== this.user.id));
-    chronicleMatch(w, report, this.goals, this.userSide, !!this.opts.national);
+    if (!this.opts.jubilee) chronicleMatch(w, report, this.goals, this.userSide, !!this.opts.national);
     u.reports.unshift(report);
     if (u.reports.length > 40) u.reports.length = 40;
     w.rng = (w.rng + this.rng.s) | 0;

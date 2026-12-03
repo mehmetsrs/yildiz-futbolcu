@@ -1,3 +1,5 @@
+import { legacyScreen } from './legacy';
+import { retireUser } from '../../engine/legacy';
 import { menuScreen } from './menu';
 import { h, bar, badge, modal } from '../dom';
 import { app, show, autosave } from '../app';
@@ -20,7 +22,7 @@ const SPEEDS = [0.32, 0.14, 0.05];
 
 export function matchScreen(): HTMLElement {
   const w = app.world!;
-  const pm = pendingMatch(w)!;
+  const pm = app.special ?? pendingMatch(w)!;
   const lm: LiveMatch = createLiveMatch(w, pm);
   const home = lm.home, away = lm.away;
   const canvas = h('canvas') as HTMLCanvasElement;
@@ -309,6 +311,15 @@ export function matchScreen(): HTMLElement {
     if (left) return;
     left = true;
     if (app.quick) { app.quick = null; app.world = null; document.querySelectorAll('.modal-wrap').forEach((m) => m.remove()); show(menuScreen); return; }
+    if (pm.kind === 'jubilee') {
+      completePending(w, pm, lm);
+      app.special = null;
+      retireUser(w);
+      autosave();
+      document.querySelectorAll('.modal-wrap').forEach((m) => m.remove());
+      show(legacyScreen);
+      return;
+    }
     if (pm.kind === 'league') playWeek(w, { userMatchPlayed: true });
     else completePending(w, pm, lm);
     autosave();

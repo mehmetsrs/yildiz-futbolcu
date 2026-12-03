@@ -6,6 +6,10 @@ import { userIntlFixture, nextTournamentFixture, completeIntl, advanceTournament
 import { LiveMatch, type MatchOpts } from '../match/liveMatch';
 import { preMatchFlow } from './locker';
 import { clamp } from '../core/util';
+import { allStars, completeJubilee } from './legacy';
+
+/** Son jübile maçının sonuç satırları (ekranda gösterilir). */
+export let jubileeLines: string[] = [];
 
 /**
  * HAFTANIN SIRADAKİ MAÇI
@@ -15,7 +19,8 @@ import { clamp } from '../core/util';
 export type PendingMatch =
   | { kind: 'league'; title: string; homeId: string; awayId: string }
   | { kind: 'cup'; title: string; homeId: string; awayId: string; cup: Cup; round: CupRound; tie: CupTie }
-  | { kind: 'intl'; title: string; fx: IntlFixture; tournament: boolean };
+  | { kind: 'intl'; title: string; fx: IntlFixture; tournament: boolean }
+  | { kind: 'jubilee'; title: string; homeId: string; awayId: string };
 
 export function pendingMatch(w: World): PendingMatch | null {
   const ns = w.national;
@@ -38,6 +43,7 @@ export function pendingMatch(w: World): PendingMatch | null {
 
 /** Ekranda gösterilecek eşleşme adları. */
 export function pendingTeams(w: World, pm: PendingMatch): [string, string] {
+  if (pm.kind === 'jubilee') return [w.clubs[pm.homeId].name, 'Yıldızlar Karması'];
   if (pm.kind !== 'intl') return [w.clubs[pm.homeId].name, w.clubs[pm.awayId].name];
   const me = `${nationFlag(w.national!.nat)} ${nationName(w.national!.nat)}`;
   const op = `${nationFlag(pm.fx.opp)} ${nationName(pm.fx.opp)}`;
@@ -46,7 +52,7 @@ export function pendingTeams(w: World, pm: PendingMatch): [string, string] {
 
 /** Maçın benzersiz anahtarı (röportajlar için). */
 export function matchKey(w: World, pm: PendingMatch): string {
-  const tail = pm.kind === 'intl' ? `${pm.fx.stage ?? pm.fx.comp}-${pm.fx.opp}` : pm.kind === 'cup' ? `${pm.cup.id}-${pm.round.name}` : 'lig';
+  const tail = pm.kind === 'jubilee' ? 'jubile' : pm.kind === 'intl' ? `${pm.fx.stage ?? pm.fx.comp}-${pm.fx.opp}` : pm.kind === 'cup' ? `${pm.cup.id}-${pm.round.name}` : 'lig';
   return `${w.season}-${w.week}-${tail}`;
 }
 
@@ -60,6 +66,11 @@ export function createLiveMatch(w: World, pm: PendingMatch): LiveMatch {
 
 function buildLive(w: World, pm: PendingMatch): LiveMatch {
   if (pm.kind === 'league') return new LiveMatch(w, pm.homeId, pm.awayId, 'league');
+  if (pm.kind === 'jubilee') {
+    const home = w.clubs[pm.homeId];
+    const as = allStars(w, home);
+    return new LiveMatch(w, home.id, as.club.id, 'jubilee', { kind: 'final', national: true, jubilee: true, homeClub: home, awayClub: as.club, lineups: [as.homeLineup, as.lineup], userSide: 'home', label: pm.title });
+  }
   if (pm.kind === 'cup') {
     const opts: MatchOpts = {
       kind: pm.cup.kind === 'domestic' ? 'cup' : 'euro',
@@ -88,7 +99,8 @@ export function completePending(w: World, pm: PendingMatch, lm: LiveMatch): void
   if (!lm.finished) lm.finish();
   const rng = new Rng(w.rng ^ 0x5bd1);
   const pens = lm.shootout ? ([...lm.shootout.score] as [number, number]) : undefined;
-  if (pm.kind === 'cup') {
+  if (pm.kind === 'jubilee') { w.legacy = w.legacy ?? { jubilee: null, retiredNumber: null, honours: [], card: null, post: null }; jubileeLines = completeJubilee(w, lm.us.goals, lm.hg > lm.ag); }
+  else if (pm.kind === 'cup') {
     const { tie } = pm;
     if (!tie.played) {
       tie.hg = lm.hg; tie.ag = lm.ag; tie.et = lm.half >= 3; tie.pens = pens;

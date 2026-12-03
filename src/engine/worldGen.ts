@@ -15,7 +15,7 @@ import { newStaff } from './drama';
 import { makeReferees } from './referee';
 import { assignSignatures, SIG_FOR_ARCHETYPE } from './identity';
 
-export const SAVE_VERSION = 7;
+export const SAVE_VERSION = 8;
 export const START_SEASON = 2026;
 
 export type Archetype = 'bitirici' | 'kanat' | 'oyunkurucu' | 'fizik' | 'savunmaci';

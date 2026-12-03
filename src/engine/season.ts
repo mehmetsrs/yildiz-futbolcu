@@ -18,6 +18,7 @@ import { lockerWeek, seasonResetLocker } from './locker';
 import { lifeWeek, lifeAfterMatch, injuryMul, userInjury, preseason, ensureLife } from './life';
 import type { Award } from '../core/types';
 import { chronicleWeek, chronicleSeasonEnd } from './chronicle';
+import { postWeek, postSeasonEnd } from './legacy';
 import { marketWeek, medRecovery, evaluateGoals, resolveBuyOption, applyPreAgreement, updateCoefficients, facilityInvestments, financialDrift, setGoals, ensureMarket } from './market';
 
 export function userFixture(w: World): { fx: Fixture; league: League } | null {
@@ -86,6 +87,7 @@ export function playWeek(w: World, opts: { userMatchPlayed?: boolean } = {}): vo
     if (offs.length) { w.user.offers.push(...offs); addNews(w, `Devre arası transfer dönemi: ${offs.length} yeni teklif aldın!`); }
   }
   marketWeek(w, rng);
+  postWeek(w);
   chronicleWeek(w, appsBefore, goalsBefore, !!opts.userMatchPlayed);
   w.user.trainedThisWeek = false;
   w.week++;
@@ -220,7 +222,7 @@ export function endSeason(w: World): SeasonSummary {
     if (pr) { const t = `${pr.from} → ${pr.to} Terfi ${label}`; up.trophies.push(t); sum.user.trophies.push(t); }
   }
   // 3) Kullanıcı sezon kaydı
-  w.user.history.push({ season: label, club: sum.user.club, league: sum.user.league, apps: up.s.apps, goals: up.s.goals, assists: up.s.assists, avg: Math.round(sum.user.avg * 100) / 100, ovr: ovr(up), trophies: sum.user.trophies });
+  if (!w.user.retired) w.user.history.push({ season: label, club: sum.user.club, league: sum.user.league, apps: up.s.apps, goals: up.s.goals, assists: up.s.assists, avg: Math.round(sum.user.avg * 100) / 100, ovr: ovr(up), trophies: sum.user.trophies });
   chronicleSeasonEnd(w, label, sum.user.trophies, aw.list);
   // 4) Yaşlanma + gelişim (kullanıcı dahil HERKES 1 yaş büyür) ve kariyer istatistikleri
   for (const id of Object.keys(w.players).map(Number)) {
@@ -295,7 +297,7 @@ export function endSeason(w: World): SeasonSummary {
     if (r) w.user.offers.push(r);
     else { moveClub(w, up, null); addNews(w, 'Kulübün sözleşmeni yenilemedi. Serbest oyuncusun!'); }
   }
-  w.user.offers.push(...generateUserOffers(w, rng, 4));
+  if (!w.user.retired) w.user.offers.push(...generateUserOffers(w, rng, 4));
   if (w.user.offers.length) addNews(w, `Yaz transfer dönemi açıldı: ${w.user.offers.length} teklif masanda.`);
   w.rng = rng.s;
   assignSignatures(w);
@@ -305,6 +307,8 @@ export function endSeason(w: World): SeasonSummary {
   preseason(w, rng);
   w.rng = rng.s;
   sum.market = marketLines;
+  const pl = postSeasonEnd(w);
+  if (pl) sum.market.unshift(pl);
   const myClub = up.club ? w.clubs[up.club] : null;
   if (myClub?.goal) sum.market.push(`Yeni sezon hedefi (${myClub.name}): ${myClub.goal.text}`);
   return sum;

@@ -4,9 +4,8 @@ import { endSeason, type SeasonSummary } from '../../engine/season';
 import { userPlayer } from '../../engine/worldGen';
 import { seasonLabel } from '../../core/types';
 import { hubScreen } from './hub';
-import { menuScreen } from './menu';
-import { netWorth, ensureLife } from '../../engine/life';
-import { money } from '../../core/util';
+import { legacyScreen, startJubilee } from './legacy';
+import { canJubilee, retireUser } from '../../engine/legacy';
 
 export function seasonEndScreen(): HTMLElement {
   const w = app.world!;
@@ -51,21 +50,9 @@ function summary(s: SeasonSummary): HTMLElement {
         h('p', { class: 'small muted' }, `Altyapıdan ${s.youth} genç oyuncu profesyonel kadrolara katıldı.`)),
       h('div', { class: 'card' }, h('h3', null, '💸 Önemli transferler'), s.transfers.length ? h('ul', { class: 'news' }, s.transfers.map((t) => h('li', { class: 'small' }, t))) : h('p', { class: 'muted' }, '—'))),
     h('div', { class: 'row', style: 'margin-top:14px' },
-      h('button', { class: 'btn primary', onclick: () => { app.tab = 'transfer'; show(hubScreen); } }, `▶ ${seasonLabel(w.season)} Sezonuna Başla`),
-      canRetire ? h('button', { class: 'btn danger', onclick: () => modal('Futbolu bırak', 'Kariyerini noktalamak istediğine emin misin?', [
+      w.user.retired ? h('button', { class: 'btn primary', onclick: () => show(legacyScreen) }, '▶ Devam') : h('button', { class: 'btn primary', onclick: () => { app.tab = 'transfer'; show(hubScreen); } }, `▶ ${seasonLabel(w.season)} Sezonuna Başla`),
+      !w.user.retired && canJubilee(w) ? h('button', { class: 'btn gold', onclick: startJubilee }, '👋 Jübile Maçı ve Veda') : null,
+      !w.user.retired && canRetire ? h('button', { class: 'btn danger', onclick: () => modal('Futbolu bırak', 'Jübile yapmadan kariyerini noktalamak istediğine emin misin?', [
         { label: 'Vazgeç', onClick: () => {} },
-        { label: 'Emekli ol', kind: 'danger', onClick: () => { w.user.retired = true; autosave(); show(() => careerEnd()); } }]) }, 'Futbolu Bırak') : null));
-}
-
-function careerEnd(): HTMLElement {
-  const w = app.world!;
-  const p = userPlayer(w);
-  return h('div', { class: 'menu' }, h('div', { class: 'logo' }, h('h1', null, 'Bir Efsane ', h('span', null, 'Veda Ediyor'))),
-    h('div', { class: 'card' }, h('h3', null, `${p.fn} ${p.ln} (${p.age})`),
-      h('p', null, `${p.c.apps} maç · ${p.c.goals} gol · ${p.c.assists} asist · ort. ${p.c.apps ? (p.c.rSum / p.c.apps).toFixed(2) : '-'}`),
-      h('ul', { class: 'news' }, p.trophies.map((t) => h('li', null, '🏆 ', t))),
-      h('p', null, h('b', null, `Net servet: ${money(netWorth(w))}`), ` · ${ensureLife(w).investments.filter((i) => !i.failed).map((i) => i.name).join(', ') || 'yatırım yok'}`),
-      h('p', { class: 'small muted' }, ensureLife(w).investments.some((i) => i.id.startsWith('is_okul')) ? 'Futbol okulun seni bekliyor: yeni nesiller senin adınla yetişecek.' : netWorth(w) > 5_000_000 ? 'Rahat bir emeklilik seni bekliyor.' : 'Futbol sonrası hayat için birikim yapmak gerekecek.'),
-      h('table', null, w.user.history.map((r) => h('tr', null, [r.season, r.club, r.apps, r.goals, r.assists, r.avg.toFixed(2)].map((v) => h('td', null, v)))))),
-    h('button', { class: 'btn', style: 'margin-top:12px', onclick: () => show(menuScreen) }, 'Ana Menü'));
+        { label: 'Emekli ol', kind: 'danger', onClick: () => { retireUser(w); autosave(); show(legacyScreen); } }]) }, 'Futbolu Bırak') : null));
 }

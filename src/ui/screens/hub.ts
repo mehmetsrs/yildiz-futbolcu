@@ -25,11 +25,13 @@ import { Rng } from '../../core/rng';
 import { matchScreen } from './match';
 import { seasonEndScreen } from './seasonEnd';
 import { menuScreen } from './menu';
+import { legacyScreen, legendCardView } from './legacy';
 
 const TABS: [string, string][] = [['home', '🏠 Ana Sayfa'], ['player', '👤 Oyuncu'], ['league', '🏆 Lig'], ['club', '🏟️ Kulüp'], ['transfer', '✍️ Transfer'], ['locker', '🚪 Soyunma'], ['dev', '🩺 Gelişim'], ['life', '💎 Yaşam'], ['media', '📰 Medya'], ['story', '📖 Tarihçe'], ['save', '💾 Kayıt']];
 
 export function hubScreen(): HTMLElement {
   const w = app.world!;
+  if (w.user.retired) return legacyScreen();
   const p = userPlayer(w);
   const club = userClub(w);
   const content = h('div', { class: 'content' });
@@ -658,6 +660,7 @@ function story(w: World): HTMLElement {
     const r = C.records;
     const p = userPlayer(w);
     body = h('div', { class: 'grid2' },
+      h('div', { class: 'card' }, h('h3', null, '🏛️ Efsane Durumu'), legendCardView(w), h('button', { class: 'btn small', style: 'margin-top:8px', onclick: () => show(legacyScreen) }, 'Ayrıntılar, jübile ve veda')),
       h('div', { class: 'card' }, h('h3', null, '📈 Sezon Formu'), formChart(w)),
       h('div', { class: 'card scroll-x', style: 'grid-column:span 2' }, h('h3', null, '🏛️ Kişisel Müze & Rekorlar'),
         h('table', null, ([['Kariyer', `${p.c.apps + p.s.apps} maç · ${p.c.goals + p.s.goals} gol · ${p.c.assists + p.s.assists} asist`], ['Bir sezonda en çok gol', r.seasonGoals], ['Bir maçta en çok gol', r.matchGoals], ['En yüksek maç puanı', r.bestRating || '-'],
