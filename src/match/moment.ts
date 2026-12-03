@@ -56,6 +56,10 @@ export interface MomentResult {
 export interface UserSkills { pace: number; dribbling: number; passing: number; shooting: number; heading: number; technique: number; composure: number; strength: number; stamina: number; form: number; fit: number; morale: number; sig?: SigKey; flow?: number }
 
 export interface MomentState {
+  /** Atılan pasın hedefi (topa doğru gelir). */
+  passTarget?: Ent | null;
+  /** Son fizik adımının 1/60 sn'ye oranı (olasılıkları kare hızından bağımsız yapmak için). */
+  dtk?: number;
   kind: MomentKind;
   t: number;
   user: Ent;
@@ -138,6 +142,9 @@ export function createMoment(kind: MomentKind, pos: Pos, sk: UserSkills, userNum
       const y = presser ? user.y - rng.range(5, 8) : lineY + rng.range(-1.5, 1.5);
       st.defs.push(ent(100 + i, clamp(x, 3, 65), clamp(y, 3, 40), 'def', d.num, d.name, d.ovr));
     }
+    // arkadaşlar pozisyon başında ofsaytta başlamasın
+    const line0 = offsideLineY(st);
+    for (const m of st.mates) if (m.y < line0 + 0.4) m.y = line0 + 0.4 + rng.range(0, 1.5);
     st.ball.x = user.x; st.ball.y = user.y - 0.6;
   } else if (kind === 'freekick') {
     const dist = rng.range(18, 29);
@@ -199,6 +206,8 @@ export function offsideLineY(st: MomentState): number {
 }
 
 const say = (st: MomentState, m: string) => { st.message = m; st.messageT = 1.6; };
+/** 1/60 sn'lik kare için verilmiş olasılığı gerçek adım süresine ölçekler (alt adım sayısı sonucu değiştirmesin). */
+const chanceDt = (st: MomentState, p: number) => st.rng.chance(1 - Math.pow(1 - clamp(p, 0, 1), st.dtk ?? 1));
 
 function end(st: MomentState, outcome: Outcome, desc: string, extra: Partial<MomentResult> = {}): void {
   if (st.done) return;
@@ -306,11 +315,16 @@ export function userPass(st: MomentState, mateIdx: number): boolean {
 
 function launchPass(st: MomentState, from: Ent, to: Ent, passing: number): void {
   const b = st.ball;
-  const lead = 0.5;
-  const tx = to.x + to.vx * lead;
-  const ty = to.y + to.vy * lead;
+  // topun varış süresine göre koşan oyuncunun önüne at
+  let tx = to.x, ty = to.y, speed = 12;
+  for (let k = 0; k < 3; k++) {
+    const d = Math.hypot(tx - b.x, ty - b.y);
+    speed = clamp(10 + d * 0.55, 11, 24);
+    const lead = Math.min(1.2, d / speed);
+    tx = to.x + to.vx * lead; ty = to.y + to.vy * lead;
+  }
   const dist = Math.hypot(tx - b.x, ty - b.y);
-  const speed = clamp(10 + dist * 0.55, 11, 24);
+  st.passTarget = to;
   const err = st.rng.normal(0, 0.02 + (1 - Math.min(99, passing) / 100) * 0.07 + st.cond.passErr);
   const ang = Math.atan2(ty - b.y, tx - b.x) + err;
   const blocked = st.defs.some((d) => segDist(d.x, d.y, b.x, b.y, tx, ty) < 1.1);
@@ -357,6 +371,7 @@ function moveToward(e: Ent, tx: number, ty: number, speed: number, dt: number): 
 export function step(st: MomentState, dt: number): void {
   if (st.done && st.ball.kind !== 'shot') { st.t += dt; st.messageT -= dt; return; }
   st.t += dt;
+  st.dtk = dt * 60;
   st.messageT -= dt;
   st.shake = Math.max(0, st.shake - dt * 3);
   const b = st.ball;
@@ -393,7 +408,14 @@ export function step(st: MomentState, dt: number): void {
       } else if (st.mateHoldT > 1.6) {
         shootFrom(st, m, m.skill);
       }
-    } else if (m.runTo) moveToward(m, m.runTo.x, m.runTo.y, m.speed * 0.75, dt);
+    } else if (b.kind === 'pass' && st.passTarget === m) {
+      // pası alacak oyuncu topun yoluna gelir
+      moveToward(m, b.x + b.vx * 0.25, b.y + b.vy * 0.25, m.speed * 0.9, dt);
+    } else if (m.runTo) {
+      // top sendeyken arkadaşlar ofsayt çizgisinde bekler (koşuyu pas anına saklar)
+      const ty = b.owner === u ? Math.max(m.runTo.y, offsideLineY(st) + 0.4) : m.runTo.y;
+      moveToward(m, m.runTo.x, ty, m.speed * 0.75, dt);
+    }
   }
   // --- savunma
   const carrier = b.owner;
@@ -503,9 +525,12 @@ function flight(st: MomentState, dt: number): void {
   b.t += dt;
   if (b.z <= 0) {
     b.z = 0;
-    if (b.vz < -2) b.vz = -b.vz * 0.45; else b.vz = 0;
-    const fr = 1 - 0.03 * st.cond.friction;
-    b.vx *= fr; b.vy *= fr;
+    if (b.vz < -2) {
+      // sekme: hız kaybı yalnızca yere çarpma anında (her fizik adımında değil)
+      b.vz = -b.vz * 0.45;
+      const fr = 1 - 0.03 * st.cond.friction;
+      b.vx *= fr; b.vy *= fr;
+    } else b.vz = 0;
   }
   const drag = b.z > 0 ? 0.997 : 1 - 0.007 * st.cond.friction;
   b.vx *= Math.pow(drag, dt * 60); b.vy *= Math.pow(drag, dt * 60);
@@ -524,14 +549,15 @@ function passLogic(st: MomentState): void {
     if (d.stun > 0 || b.z > 2.3) continue;
     if (Math.hypot(d.x - b.x, d.y - b.y) < 0.9 + d.skill / 250) {
       const p = 0.03 + d.skill / 2500;
-      if (st.rng.chance(p * 6)) { end(st, 'intercepted', `${d.name} pası kesti.`); b.vx = b.vy = 0; return; }
+      if (chanceDt(st, p * 3.5)) { end(st, 'intercepted', `${d.name} pası kesti.`); b.vx = b.vy = 0; return; }
     }
   }
   const receivers = [st.user, ...st.mates].filter((e) => e !== b.shooter);
   for (const r of receivers) {
-    if (Math.hypot(r.x - b.x, r.y - b.y) < 1.3 && b.z < 1.6) {
+    if (Math.hypot(r.x - b.x, r.y - b.y) < (r === st.passTarget ? 1.8 : 1.3) && b.z < 1.6) {
       b.owner = r; b.kind = null; b.vx = b.vy = b.vz = 0;
       st.mateHoldT = 0;
+      st.passTarget = null;
       if (r === st.user) {
         say(st, 'Top sende!');
         if (st.pendingOffside == null && b.shooter && b.shooter !== st.user) {
@@ -599,7 +625,7 @@ function shotLogic(st: MomentState): void {
   for (const d of st.defs) {
     const top = 1.85 + (d.jump ?? 0);
     if (b.z < top && Math.hypot(d.x - b.x, d.y - b.y) < 0.45 && b.t > 0.05) {
-      if (st.rng.chance(st.kind === 'freekick' ? 0.92 : 0.7)) {
+      if (chanceDt(st, st.kind === 'freekick' ? 0.92 : 0.7)) {
         b.vx *= -0.3; b.vy *= -0.3; b.vz = 2;
         finish('blocked', `${d.name} şutu blokladı!`);
         return;
@@ -617,7 +643,7 @@ function shotLogic(st: MomentState): void {
   if (onFrame && b.y < 3 && dxy < reach && b.z < 2.6) {
     const speed = Math.hypot(b.vx, b.vy, b.vz);
     const pSave = clamp(0.42 + st.gkSkill / 200 - speed / 60 - (dxy / reach) * 0.35 + (st.kind === 'penalty' ? -0.1 : 0) + (b.kind === 'header' ? 0.12 : 0), 0.04, 0.95);
-    if (st.rng.chance(pSave)) {
+    if (chanceDt(st, pSave)) {
       if (b.y > 0 && b.x > GOAL_L && b.x < GOAL_R) st.stats.onTarget += userShot ? 1 : 0;
       const pSpill = clamp(st.cond.gkSlip * 1.6 + 0.05 + speed / 300 - st.gkSkill / 400, 0.02, 0.45);
       if (!st.spilled && st.kind !== 'penalty' && st.rng.chance(pSpill)) {

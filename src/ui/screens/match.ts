@@ -528,7 +528,9 @@ export function matchScreen(): HTMLElement {
       s.keyVel.y = (keys.has('s') || keys.has('arrowdown') ? 1 : 0) - (keys.has('w') || keys.has('arrowup') ? 1 : 0);
       if (charge >= 0) { charge += dt * 0.9; aim = { active: true, x: mouse.x, y: mouse.y, power: Math.min(1, charge), curve: kCurve, chip }; }
       const sub = 3;
-      if (!paused) for (let i = 0; i < sub; i++) step(s, dt / sub);
+      // ağır çekim: açık oyunda ve ortada zaman %60 hızda akar (topa vurunca normale döner)
+      const slow = (stKind === 'open' || stKind === 'header') && s.ball.kind !== 'shot' && s.ball.kind !== 'header' ? 0.6 : 1;
+      if (!paused) for (let i = 0; i < sub; i++) step(s, (dt * slow) / sub);
       r.drawMoment(s, aim);
       if (s.messageT > 0) ticker.textContent = s.message;
       if (s.done) {
