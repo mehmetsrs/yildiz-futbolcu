@@ -175,6 +175,9 @@ yorumcularında (eski hakem yorumcu) özetlenir.
   yansır; hedef tutmazsa kovulursun), sportif direktör (yıldız transferi / tesis / altyapı), altyapı antrenörü (keşfettiğin gençler A takıma çıkar),
   TV yorumcusu, milli takım elçisi veya sakin emeklilik finali. Dünya sen emekliyken de yaşamaya devam eder.
 
+## Tek dosya sürüm
+`npm run single` → `YildizFutbolcu.html`: Node.js gerekmeden çift tıklayınca açılan, tamamen çevrimdışı tek dosya (kayıtlar tarayıcıda saklanır).
+
 ## 6i. Ek: Frikik düellosu (hızlı mod)
 - Ana menüden **🎯 Frikik Düellosu**: iki takım sırayla barajlı serbest vuruş kullanır (5'er atış, eşitlikte ani ölüm).
   Atış sırası takımın frikikçilerine göre belirlenir; sıra sana gelince barajın üstünden kavisli çizgiyle vurursun. Kaydedilmez.
