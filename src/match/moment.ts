@@ -56,6 +56,8 @@ export interface MomentResult {
 export interface UserSkills { pace: number; dribbling: number; passing: number; shooting: number; heading: number; technique: number; composure: number; strength: number; stamina: number; form: number; fit: number; morale: number; sig?: SigKey; flow?: number }
 
 export interface MomentState {
+  /** Ortanın düşeceği nokta (sahada işaretlenir). */
+  crossTarget?: { x: number; y: number } | null;
   /** Atılan pasın hedefi (topa doğru gelir). */
   passTarget?: Ent | null;
   /** Son fizik adımının 1/60 sn'ye oranı (olasılıkları kare hızından bağımsız yapmak için). */
@@ -194,6 +196,9 @@ export function createMoment(kind: MomentKind, pos: Pos, sk: UserSkills, userNum
     }
     const m = mates[0];
     if (m) st.mates.push(ent(m.id, crossX, crossY + 1.2, 'att', m.num, m.name, m.ovr));
+    // topun düşeceği yer işaretlenir ve oyuncu oraya kendiliğinden koşar (dokunarak değiştirilebilir)
+    st.crossTarget = { x: tx, y: ty };
+    st.moveTarget = { x: tx, y: ty + 0.3 };
     st.timeLimit = 6;
   }
   return st;
@@ -532,7 +537,8 @@ function flight(st: MomentState, dt: number): void {
       b.vx *= fr; b.vy *= fr;
     } else b.vz = 0;
   }
-  const drag = b.z > 0 ? 0.997 : 1 - 0.007 * st.cond.friction;
+  // orta topu hesaplanan noktaya düşsün diye hava sürtünmesinden muaf
+  const drag = b.kind === 'cross' ? 1 : b.z > 0 ? 0.997 : 1 - 0.007 * st.cond.friction;
   b.vx *= Math.pow(drag, dt * 60); b.vy *= Math.pow(drag, dt * 60);
   if (st.trail.length > 40) st.trail.shift();
   st.trail.push({ x: b.x, y: b.y, z: b.z });
@@ -576,7 +582,7 @@ function crossLogic(st: MomentState): void {
   const b = st.ball;
   const u = st.user;
   const kafaSig = st.sk.sig === 'kafa';
-  const reach = 0.9 + st.sk.heading / 100 * 0.9 + (kafaSig ? 0.25 : 0);
+  const reach = 1.2 + st.sk.heading / 100 * 0.9 + (kafaSig ? 0.25 : 0);
   const du = Math.hypot(u.x - b.x, u.y - b.y);
   if (b.z > 1.0 && b.z < 1.6 + st.sk.heading / 100 + 0.5 && du < reach) {
     // savunmacı da yakınsa ikili mücadele

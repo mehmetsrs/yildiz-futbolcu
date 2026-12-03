@@ -138,7 +138,7 @@ export class LiveMatch {
     this.status = this.user.inj || (!opts.national && (this.user.susp ?? 0) > 0) ? 'out' : inXI ? 'start' : benchIdx >= 0 && benchIdx < 7 ? 'sub' : 'out';
     this.userOn = this.status === 'start';
     this.userFit = this.user.fit;
-    if (this.status === 'sub') this.userEnter = this.rng.int(58, 78);
+    if (this.status === 'sub') this.userEnter = this.rng.int(55, 70);
     this.imp = matchImportance(w, this.home, this.away, opts.kind ?? (comp === 'league' ? 'league' : 'final'));
     if (opts.neutral && !this.imp.tags.includes('FİNAL')) { this.imp.tags.push('FİNAL'); this.imp.score = Math.min(1, this.imp.score + 0.4); }
     this.atm = buildAtmosphere(this.home, this.imp, this.rng);
@@ -151,11 +151,12 @@ export class LiveMatch {
     const [lh, la] = expectedGoals(this.hl, this.al, !!opts.neutral);
     this.lambdas = [lh * (1 + this.atm.homeBoost) * this.cond.goalMul, la * (1 - this.atm.homeBoost * 0.5) * this.cond.goalMul];
     // kullanıcı anları
-    const posBase: Record<string, number> = { ST: 5, W: 5, AM: 5, CM: 4, DM: 3, FB: 3, CB: 3, GK: 0 };
+    const posBase: Record<string, number> = { ST: 7, W: 7, AM: 6, CM: 5, DM: 4, FB: 4, CB: 4, GK: 0 };
     const diffBonus = { kolay: 1, normal: 0, zor: -1 }[w.user.difficulty];
     let n = posBase[this.user.pos] + Math.round((w.user.teamRel - 50) / 25) + diffBonus;
     const startMin = this.status === 'sub' ? this.userEnter : 1;
-    if (this.status === 'sub') n = Math.max(1, Math.round(n * (90 - startMin) / 90));
+    // yedekten girince de oynayacak pozisyon olsun: kalan süreye göre ama en az 3
+    if (this.status === 'sub') n = Math.max(3, Math.round(n * (90 - startMin) / 60));
     if (this.status !== 'out') {
       const set = new Set<number>();
       while (set.size < Math.max(1, n)) set.add(this.rng.int(startMin + 1, 89));

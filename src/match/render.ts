@@ -557,6 +557,18 @@ export class Renderer {
     this.drawPlayer(st.gk, '#1fb5a8', '#0b4a44');
     st.mates.forEach((m, i) => this.drawPlayer(m, uc, ue, false, `${i + 1} · ${m.name}`));
     this.drawPlayer(st.user, uc, ue, !this.takerLabel, this.takerLabel ?? (this.armband ? 'SEN ©' : 'SEN'));
+    // ortanın düşeceği yer
+    if (st.kind === 'header' && st.crossTarget && st.ball.kind === 'cross') {
+      const cx = this.X(st.crossTarget.x), cy = this.Y(st.crossTarget.y);
+      const u = Math.max(s, 10 * this.dpr);
+      const pr = u * (1.3 + 0.25 * Math.sin(this.time * 8));
+      ctx.fillStyle = 'rgba(255,61,127,0.25)';
+      ctx.beginPath(); ctx.arc(cx, cy, pr, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#ff3d7f';
+      ctx.lineWidth = Math.max(2 * this.dpr, u * 0.2);
+      ctx.beginPath(); ctx.arc(cx, cy, pr, 0, 7); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx - pr * 0.5, cy); ctx.lineTo(cx + pr * 0.5, cy); ctx.moveTo(cx, cy - pr * 0.5); ctx.lineTo(cx, cy + pr * 0.5); ctx.stroke();
+    }
     // kafa nişanı
     if (st.kind === 'header') {
       ctx.strokeStyle = '#ffd400';

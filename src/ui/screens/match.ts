@@ -171,7 +171,7 @@ export function matchScreen(): HTMLElement {
       open: 'ŞUT düğmesini basılı tut (güç dolar), bırakınca vurursun. Ya da topu kaleye doğru sürükle. Arkadaşına dokun: pas. Boş alana dokun: koş.',
       freekick: 'ŞUT düğmesini basılı tut ve bırak (otomatik falso), ya da topu sürükleyip çizgiyi kavisli çiz.',
       penalty: 'Köşe düğmesini basılı tut ve bırak, ya da topu köşeye sürükle. Kaleci bir tarafa atlayacak…',
-      header: 'Orta geliyor! Topun düşeceği yere koş (dokun), kaleye dokunarak kafa hedefini seç.',
+      header: 'Oyuncun pembe halkaya kendisi koşuyor. Kaleye dokun: kafa vuruşunun hedefi. Sahaya dokun: koşu yönünü değiştir.',
     };
     controls.replaceChildren(...btns, h('div', { class: 'hint' }, hints[stKind]));
   };
@@ -183,7 +183,7 @@ export function matchScreen(): HTMLElement {
     open: ['⚽ TOP SENDE!', 'Sarı halkalı oyuncu sensin. Başlamak için ekrana dokun.'],
     freekick: ['🎯 FRİKİK SENDE!', 'Barajın üstünden vur. Başlamak için ekrana dokun.'],
     penalty: ['⚽ PENALTI SENDE!', 'Köşeni seç. Başlamak için ekrana dokun.'],
-    header: ['🗣️ ORTA GELİYOR!', 'Topun düşeceği yere koş. Başlamak için ekrana dokun.'],
+    header: ['🗣️ ORTA GELİYOR!', 'Pembe halka topun düşeceği yer; oyuncun oraya kendisi koşar. Kaleye dokunup kafa hedefini seç.'],
   };
   const setPaused = (on: boolean, kind: MomentKind = 'open') => {
     paused = on;
@@ -516,7 +516,9 @@ export function matchScreen(): HTMLElement {
     } else if (mode === 'flow') {
       acc += side.classList.contains('open') ? 0 : dt; // telefonda saha kenarı açıkken maç duraklar
       r.drawOverview(phase, homeAtt);
-      if (acc >= SPEEDS[speed]) {
+      // yedekteyken (henüz oyuna girmeden) 1x seçiliyse maç hızlı akar; girince normale döner
+      const effSpeed = speed === 0 && lm.status === 'sub' && !lm.userOn ? 2 : speed;
+      if (acc >= SPEEDS[effSpeed]) {
         acc = 0;
         if (Math.random() < 0.08) homeAtt = !homeAtt;
         lm.tick();
