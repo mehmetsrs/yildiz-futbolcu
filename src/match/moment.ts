@@ -25,6 +25,11 @@ export interface Ent {
   stun: number; // geçilmiş/yerde kalma süresi
   runTo?: { x: number; y: number };
   jump?: number;
+  /** Çizim: son bakış yönü (radyan). */
+  face?: number;
+  /** Çizim: özel hareket (kafa, rövaşata, balıklama, çalım, kayarak müdahale, sevinç) ve kalan süresi. */
+  pose?: 'header' | 'bicycle' | 'dive' | 'skill' | 'slide' | 'celebrate' | null;
+  poseT?: number;
 }
 
 export interface Ball { x: number; y: number; z: number; vx: number; vy: number; vz: number; curve: number; owner: Ent | null; kind: 'shot' | 'pass' | 'cross' | 'header' | 'loose' | null; shooter: Ent | null; t: number }
@@ -86,6 +91,10 @@ export interface MomentState {
   mateHoldT: number;
   returnRequested: boolean;
   headerAim: { x: number; z: number };
+  /** Orta gelirken seçilen vuruş: normal kafa, rövaşata veya balıklama. */
+  aerial?: 'header' | 'bicycle' | 'dive';
+  /** Çalım bekleme süresi. */
+  skillCd?: number;
   message: string;
   messageT: number;
   rng: Rng;
@@ -339,6 +348,47 @@ function launchPass(st: MomentState, from: Ent, to: Ent, passing: number): void 
   b.curve = 0; b.t = 0;
 }
 
+/**
+ * ÇALIM: en yakın savunmacıyı top sürme yeteneğine göre geçmeyi dener.
+ * Başarı: savunmacı yerde kalır, oyuncu ileri fırlar. Başarısızlık: top kaptırılır (bazen faul).
+ */
+export function userDribble(st: MomentState): boolean {
+  const u = st.user, b = st.ball;
+  if (st.done || b.owner !== u || st.kind !== 'open' || (st.skillCd ?? 0) > 0) return false;
+  let d: Ent | null = null, best = 99;
+  for (const x of st.defs) { const dd = Math.hypot(x.x - u.x, x.y - u.y); if (x.stun <= 0 && dd < best) { best = dd; d = x; } }
+  st.skillCd = 1.1;
+  u.pose = 'skill'; u.poseT = 0.6;
+  if (!d || best > 4.5) {
+    // önü boş: hızlı top sürme atağı
+    st.burst = 1.1;
+    say(st, 'Hızlandın!');
+    return true;
+  }
+  const sk = st.sk;
+  const p = clamp(0.5 + (sk.dribbling - d.skill) / 110 + (sk.sig === 'calim' ? 0.14 : 0) + (sk.flow ?? 0) / 600 - (st.cond.footing < 0.9 ? 0.05 : 0), 0.18, 0.88);
+  if (st.rng.chance(p)) {
+    d.stun = 1.5; d.vx = 0; d.vy = 0; d.pose = 'slide'; d.poseT = 1.0;
+    // savunmacının yanından kaleye doğru sıyrıl
+    const side = u.x < d.x ? -1 : 1;
+    u.x = clamp(u.x + side * 1.2, 1, 67); u.y = Math.max(2, u.y - 2.2);
+    st.burst = 1.2;
+    st.stats.dribblesWon++;
+    st.shake = 0.35;
+    say(st, `ÇALIM! ${d.name} yerde kaldı!`);
+  } else {
+    d.pose = 'slide'; d.poseT = 0.8;
+    const foul = st.rng.chance(0.22);
+    if (foul && u.y < 16.5 && Math.abs(u.x - GOAL_C) < 20.16) end(st, 'foulPenalty', `${d.name} çalım sonrası seni düşürdü — PENALTI!`, { foulSeverity: st.rng.range(0.3, 0.9) });
+    else if (foul && u.y < 32) end(st, 'foulFreeKick', `${d.name} çalımı faulle durdurdu — serbest vuruş!`);
+    else end(st, 'tackled', `${d.name} çalımı okudu, topu aldı.`);
+  }
+  return true;
+}
+
+/** Orta gelirken vuruş tipi seç (rövaşata / balıklama / kafa). */
+export function setAerial(st: MomentState, mode: 'header' | 'bicycle' | 'dive'): void { st.aerial = mode; }
+
 export function requestReturn(st: MomentState): void {
   if (st.ball.owner && st.ball.owner !== st.user && st.ball.owner.side === 'att') { st.returnRequested = true; say(st, 'Pas iste!'); }
 }
@@ -384,6 +434,8 @@ export function step(st: MomentState, dt: number): void {
   // --- kullanıcı hareketi
   const fatigue = 0.75 + st.sk.fit / 400;
   st.burst = Math.max(0, st.burst - dt);
+  st.skillCd = Math.max(0, (st.skillCd ?? 0) - dt);
+  for (const e of [u, st.gk, ...st.defs, ...st.mates]) if (e.poseT && e.poseT > 0) { e.poseT -= dt; if (e.poseT <= 0) e.pose = null; }
   const uSpeed = u.speed * fatigue * (b.owner === u ? 0.86 : 1) * st.cond.footing * (st.burst > 0 ? 1.18 : 1);
   if (st.kind === 'open' || st.kind === 'header' || st.spilled) {
     if (st.keyVel.x || st.keyVel.y) {
@@ -582,9 +634,12 @@ function crossLogic(st: MomentState): void {
   const b = st.ball;
   const u = st.user;
   const kafaSig = st.sk.sig === 'kafa';
-  const reach = 1.2 + st.sk.heading / 100 * 0.9 + (kafaSig ? 0.25 : 0);
+  const mode = st.aerial ?? 'header';
+  const reach = 1.2 + st.sk.heading / 100 * 0.9 + (kafaSig ? 0.25 : 0) + (mode === 'dive' ? 0.9 : mode === 'bicycle' ? 0.4 : 0);
   const du = Math.hypot(u.x - b.x, u.y - b.y);
-  if (b.z > 1.0 && b.z < 1.6 + st.sk.heading / 100 + 0.5 && du < reach) {
+  const zLo = mode === 'dive' ? 0.15 : mode === 'bicycle' ? 1.8 : 1.0;
+  const zHi = mode === 'dive' ? 1.25 : mode === 'bicycle' ? 3.4 : 1.6 + st.sk.heading / 100 + 0.5;
+  if (b.z > zLo && b.z < zHi && du < reach) {
     // savunmacı da yakınsa ikili mücadele
     const d = st.defs[0];
     const dd = d ? Math.hypot(d.x - b.x, d.y - b.y) : 99;
@@ -593,17 +648,31 @@ function crossLogic(st: MomentState): void {
       return;
     }
     const aim = st.headerAim;
+    if (mode === 'bicycle') {
+      // RÖVAŞATA: teknik + şut; isabet zor ama çok sert
+      const tech = (st.sk.technique * 0.6 + st.sk.shooting * 0.4) / 100;
+      const ang = Math.atan2(0 - b.y, aim.x - b.x) + st.rng.normal(0, 0.13 + (1 - tech) * 0.26);
+      st.stats.xg = Math.round((st.stats.xg + shotXg(b.x, b.y, 'headerShot', dd < 1.5 ? 1 : 0) * 0.9) * 100) / 100;
+      const sp = 17 + tech * 8;
+      b.kind = 'header'; b.shooter = u; b.t = 0;
+      b.vx = Math.cos(ang) * sp; b.vy = Math.sin(ang) * sp; b.vz = (aim.z - b.z) * 0.9 + st.rng.normal(0, 1.8 - tech) + 0.6;
+      u.pose = 'bicycle'; u.poseT = 1.0;
+      st.sigShot = true; st.stats.shots++; st.trail = []; st.shake = 0.5;
+      say(st, 'RÖVAŞATA!');
+      return;
+    }
     const skill = st.sk.heading / 100;
+    u.pose = mode === 'dive' ? 'dive' : 'header'; u.poseT = 0.9;
     const ang = Math.atan2(0 - b.y, aim.x - b.x) + st.rng.normal(0, (0.04 + (1 - skill) * 0.12) * (kafaSig ? 0.75 : 1) + st.cond.passErr * 0.3);
     st.sigShot = kafaSig;
     st.stats.xg = Math.round((st.stats.xg + shotXg(b.x, b.y, 'headerShot', dd < 1.5 ? 1 : 0)) * 100) / 100;
-    const speed = 9 + skill * 9;
+    const speed = (9 + skill * 9) * (mode === 'dive' ? 1.25 : 1);
     b.kind = 'header'; b.shooter = u; b.t = 0;
     b.vx = Math.cos(ang) * speed; b.vy = Math.sin(ang) * speed;
     b.vz = (aim.z - b.z) * 1.3 + st.rng.normal(0, 1 - skill) + 0.5;
     st.stats.shots++;
     st.trail = [];
-    say(st, 'KAFA!');
+    say(st, mode === 'dive' ? 'BALIKLAMA KAFA!' : 'KAFA!');
     return;
   }
   if (b.z <= 0.05 || b.y < 0 || b.t > 3) end(st, 'cleared', 'Orta kimseye ulaşmadı, savunma uzaklaştırdı.');

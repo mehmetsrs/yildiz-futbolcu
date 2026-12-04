@@ -1,3 +1,4 @@
+import { FlowScene, pickScene } from '../../match/flowScene';
 import { legacyScreen } from './legacy';
 import { retireUser } from '../../engine/legacy';
 import { menuScreen } from './menu';
@@ -6,6 +7,7 @@ import { app, show, autosave } from '../app';
 import { LiveMatch, TACTIC_TR, ROLE_TR, type LiveEvent, type Tactic, type Role } from '../../match/liveMatch';
 import { CrowdAudio } from '../../match/audio';
 import { SIGS } from '../../engine/identity';
+import { userDribble, setAerial } from '../../match/moment';
 import { createMoment, step, userShoot, userPass, requestReturn, setMoveTarget, setHeaderAim, skillsOf, autoPlay, type MomentKind, type MomentState } from '../../match/moment';
 import { Renderer } from '../../match/render';
 import { stadiumFor } from '../../data/stadiums';
@@ -77,6 +79,26 @@ export function matchScreen(): HTMLElement {
   let speed = lm.status === 'out' ? 2 : 0;
   let acc = 0;
   let phase = 0;
+  // maç akışı sahneleri (ara pas, kontra, orta, çalım, hızlı koşu, defansa yardım)
+  const flow = new FlowScene({ team: lm.userSide, on: lm.userOn, pos: lm.user.pos, num: lm.user.id % 30 + 1 });
+  const flowCols = { home: home.col as [string, string], away: away.col as [string, string] };
+  let sceneT = 0;
+  const playScene = (team: 'home' | 'away', goal = false) => {
+    // süren bir hücum sahnesini (gol değilse) yarıda kesme
+    if (!goal && flow.kind !== 'buildup' && flow.beats.length && sceneT < 3.5) return;
+    const mineAtt = team === lm.userSide;
+    if (!goal && !mineAtt && lm.userOn && (lm.role === 'derin' || Math.random() < 0.35)) flow.start('defend', team);
+    else flow.start(pickScene(Math.random(), { userTeamAttacking: mineAtt, userOn: lm.userOn }), team, { goal });
+    sceneT = 0;
+  };
+  const drawFlow = (dt: number) => {
+    flow.setUser(lm.userOn);
+    sceneT += dt;
+    // uzun süre sadece pas yapılıyorsa ara sıra bir hücum sahnesi
+    if (flow.kind === 'buildup' && sceneT > 7 && mode === 'flow') playScene(Math.random() < 0.55 ? lm.userSide : lm.userSide === 'home' ? 'away' : 'home');
+    flow.update(dt);
+    flow.draw(r, flowCols);
+  };
   let homeAtt = true;
   let st: MomentState | null = null;
   let stKind: MomentKind = 'open';
@@ -141,6 +163,12 @@ export function matchScreen(): HTMLElement {
     if (stKind === 'open') {
       s.mates.forEach((m, i) => btns.push(h('button', { class: 'btn small', onclick: () => userPass(s, i) }, `${i + 1}: ${m.name}'e pas`)));
       btns.push(h('button', { class: 'btn small', onclick: () => requestReturn(s) }, '🙋 Pas iste'));
+      btns.push(h('button', { class: 'btn skill-btn', onclick: () => { userDribble(s); r.hint = false; } }, '🌀 Çalım at'));
+    }
+    if (stKind === 'header') {
+      const cur = s.aerial ?? 'header';
+      const opt = (m: 'header' | 'bicycle' | 'dive', label: string) => h('button', { class: `btn skill-btn ${cur === m ? 'on' : ''}`, onclick: () => { setAerial(s, m); momentControls(); } }, label);
+      btns.push(opt('header', '🗣️ Kafa'), opt('dive', '🐟 Balıklama'), opt('bicycle', '🤸 Rövaşata'));
     }
     if (stKind !== 'header') {
       // telefon için: basılı tut = güç topla, bırak = vur
@@ -168,10 +196,10 @@ export function matchScreen(): HTMLElement {
     }
     if (stKind !== 'header') btns.push(h('button', { class: `btn small ${chip ? 'on' : ''}`, onclick: () => { chip = !chip; momentControls(); } }, chip ? '⤴ Aşırtma AÇIK' : '⤴ Aşırtma'));
     const hints: Record<MomentKind, string> = {
-      open: 'ŞUT düğmesini basılı tut (güç dolar), bırakınca vurursun. Ya da topu kaleye doğru sürükle. Arkadaşına dokun: pas. Boş alana dokun: koş.',
+      open: 'ŞUT: basılı tut-bırak. 🌀 Çalım: önündeki savunmacıyı geç (önün boşsa hızlanırsın). Arkadaşına dokun: pas. Boş alana dokun: koş.',
       freekick: 'ŞUT düğmesini basılı tut ve bırak (otomatik falso), ya da topu sürükleyip çizgiyi kavisli çiz.',
       penalty: 'Köşe düğmesini basılı tut ve bırak, ya da topu köşeye sürükle. Kaleci bir tarafa atlayacak…',
-      header: 'Oyuncun pembe halkaya kendisi koşuyor. Kaleye dokun: kafa vuruşunun hedefi. Sahaya dokun: koşu yönünü değiştir.',
+      header: 'Oyuncun pembe halkaya koşuyor. Vuruşu seç: Kafa (dengeli), Balıklama (alçak top, geniş erişim), Rövaşata (yüksek top, riskli ama sert). Kaleye dokun: hedef.',
     };
     controls.replaceChildren(...btns, h('div', { class: 'hint' }, hints[stKind]));
   };
@@ -217,7 +245,9 @@ export function matchScreen(): HTMLElement {
         r.confetti(ev.team);
         if (ev.team === 'home' && lm.atm.flareIntensity > 0.3) r.flares('home', 8);
         if (ev.team === 'away' && lm.imp.derby) r.flares('away', 6);
-        mode = 'hold'; holdT = 2.2;
+        // senin attığın gol pozisyonda zaten oynandı; diğer goller sahnede canlandırılır
+        if (!ev.byUser) { playScene(ev.team, true); mode = 'hold'; holdT = 4.6; }
+        else { mode = 'hold'; holdT = 2.2; }
         return true;
       case 'flares': r.flares(ev.team); return false;
       case 'card':
@@ -225,7 +255,7 @@ export function matchScreen(): HTMLElement {
         audio.referee(1);
         if (ev.team !== lm.userSide || ev.user) audio.whistles();
         return ev.user;
-      case 'chance': audio.groan(); r.excite = Math.min(1, r.excite + 0.3); return false;
+      case 'chance': audio.groan(); r.excite = Math.min(1, r.excite + 0.3); playScene(ev.team); return false;
       case 'invader': r.startInvader(); mode = 'hold'; holdT = 6; return true;
       case 'et': audio.referee(2, true); bigFlash('UZATMALAR!'); mode = 'hold'; holdT = 2.5; homeAtt = !homeAtt; return true;
       case 'shootout': audio.referee(3, true); bigFlash(lm.fkDuel ? 'FRİKİK DÜELLOSU!' : 'PENALTILAR!'); mode = 'shootout'; setTimeout(startKick, 1600); shootoutControls(); renderTracker(); return true;
@@ -488,6 +518,7 @@ export function matchScreen(): HTMLElement {
     if (down && k === 'q') kCurve = Math.max(-1, kCurve - 0.35);
     if (down && k === 'e') kCurve = Math.min(1, kCurve + 0.35);
     if (down && k === 'r') requestReturn(st);
+    if (down && k === 'f') userDribble(st);
     if (down && /^[1-4]$/.test(k)) userPass(st, Number(k) - 1);
     if (k === ' ') {
       if (down && charge < 0) charge = 0;
@@ -511,11 +542,11 @@ export function matchScreen(): HTMLElement {
     phase += dt;
     if (mode === 'hold') {
       holdT -= dt;
-      r.drawOverview(phase, homeAtt);
+      drawFlow(dt);
       if (holdT <= 0) { mode = 'flow'; flowControls(); if (pump()) { /* engelleyici olay */ } }
     } else if (mode === 'flow') {
       acc += side.classList.contains('open') ? 0 : dt; // telefonda saha kenarı açıkken maç duraklar
-      r.drawOverview(phase, homeAtt);
+      drawFlow(dt);
       // yedekteyken (henüz oyuna girmeden) 1x seçiliyse maç hızlı akar; girince normale döner
       const effSpeed = speed === 0 && lm.status === 'sub' && !lm.userOn ? 2 : speed;
       if (acc >= SPEEDS[effSpeed]) {
@@ -563,7 +594,7 @@ export function matchScreen(): HTMLElement {
     } else if (mode === 'var' && varEv) {
       drawVarOverlay(dt);
     } else if (mode === 'ended') {
-      r.drawOverview(phase * 0.2, homeAtt);
+      drawFlow(dt * 0.4);
     }
     raf = requestAnimationFrame(loop);
   };

@@ -217,15 +217,32 @@ export class Renderer {
       ctx.fillText(st.seatText, this.X(34), this.Y(VY0 + 3.8));
       ctx.restore();
     }
-    // taraftarlar
+    // taraftarlar: gövde (forma rengi) + kafa; coşkuda kollar havaya, bazıları atkı açar
     const r = Math.max(1, this.s * 0.32);
+    const detail = r >= 1.6;
     for (const f of this.fans) {
       const cheering = !f.away === (this.cheerTeam === 'home');
       const amp = (cheering ? this.excite : this.excite * 0.35) * 0.35;
-      const jump = Math.max(0, Math.sin(this.time * 9 + f.ph)) * amp;
+      const wave = Math.sin(this.time * 9 + f.ph);
+      const jump = Math.max(0, wave) * amp;
+      const fx = this.X(f.x), fy = this.Y(f.y - jump);
       ctx.fillStyle = f.c;
-      ctx.fillRect(this.X(f.x) - r, this.Y(f.y - jump) - r, r * 2, r * 2.4);
+      if (!detail) { ctx.fillRect(fx - r, fy - r, r * 2, r * 2.4); continue; }
+      ctx.fillRect(fx - r * 0.9, fy - r * 0.2, r * 1.8, r * 1.5);
+      const k = (f.ph * 1000) | 0;
+      ctx.fillStyle = FAN_SKINS[k % FAN_SKINS.length];
+      ctx.beginPath(); ctx.arc(fx, fy - r * 0.55, r * 0.55, 0, 7); ctx.fill();
+      if (amp > 0.12 && wave > -0.3) {
+        // kollar havada (ya da atkı gerili)
+        ctx.strokeStyle = k % 5 === 0 ? (f.away ? this.col.away[1] : this.col.home[1]) : f.c;
+        ctx.lineWidth = Math.max(1, r * 0.45);
+        ctx.beginPath();
+        if (k % 5 === 0) { ctx.moveTo(fx - r * 1.4, fy - r * 1.5); ctx.lineTo(fx + r * 1.4, fy - r * 1.5); }
+        else { ctx.moveTo(fx - r * 0.8, fy); ctx.lineTo(fx - r * 1.2, fy - r * 1.4); ctx.moveTo(fx + r * 0.8, fy); ctx.lineTo(fx + r * 1.2, fy - r * 1.4); }
+        ctx.stroke();
+      }
     }
+    this.drawFlags();
     this.drawChoreo();
     // çatı kenarı + ışıklar
     ctx.fillStyle = st.roof;
@@ -255,6 +272,31 @@ export class Renderer {
     for (let i = 0; i < 4; i++) {
       ctx.fillStyle = i % 2 ? '#ffd400' : '#7fe0ff';
       ctx.fillText(ads[(i + Math.floor(this.time / 6)) % 4], this.X(8.5 + i * 17), this.Y(-2.15));
+    }
+  }
+
+  /** Tribünlerde dalgalanan dev bayraklar (ev sahibi kale arkası + deplasman köşesi). */
+  private drawFlags(): void {
+    const { ctx } = this;
+    if (this.atm.fill < 0.25) return;
+    const spots: [number, number, boolean][] = [[12, VY0 + 2.2, false], [26, VY0 + 3.6, false], [44, VY0 + 2.6, false], [60, VY0 + 3.2, true]];
+    for (const [fx, fy, away] of spots) {
+      const [c1, c2] = away ? this.col.away : this.col.home;
+      const w = 4.2 * this.s, hgt = 2.4 * this.s;
+      const x0 = this.X(fx), y0 = this.Y(fy);
+      // direk
+      ctx.strokeStyle = '#cfcfcf'; ctx.lineWidth = Math.max(1, this.s * 0.15);
+      ctx.beginPath(); ctx.moveTo(x0, y0 + hgt * 0.9); ctx.lineTo(x0, y0 - hgt * 0.6); ctx.stroke();
+      // dalgalanan kumaş: iki renkli şerit
+      for (let i = 0; i < 2; i++) {
+        ctx.fillStyle = i ? c2 : c1;
+        ctx.beginPath();
+        const top = y0 - hgt * 0.6 + (hgt / 2) * i;
+        ctx.moveTo(x0, top);
+        for (let t = 0; t <= 1.001; t += 0.25) ctx.lineTo(x0 + w * t, top + Math.sin(this.time * 4 + t * 5 + fx) * hgt * 0.12 * t);
+        for (let t = 1; t >= -0.001; t -= 0.25) ctx.lineTo(x0 + w * t, top + hgt / 2 + Math.sin(this.time * 4 + t * 5 + fx) * hgt * 0.12 * t);
+        ctx.closePath(); ctx.fill();
+      }
     }
   }
 
@@ -416,11 +458,10 @@ export class Renderer {
 
   drawPlayer(e: Ent, fill: string, edge: string, highlight = false, label?: string): void {
     const { ctx } = this;
-    // kontrol ettiğin oyuncu küçük ekranlarda da en az ~10 CSS px ölçekle çizilir
-    const s = highlight ? Math.max(this.s, 10 * this.dpr) : this.s;
+    // küçük ekranlarda oyuncular en az ~7 CSS px, kontrol ettiğin oyuncu ~10 CSS px ölçekle çizilir
+    // oyuncular gerçek boyutun ~1.6 katı çizilir (okunurluk); küçük ekranda alt sınır var
+    const s = highlight ? Math.max(this.s * 1.75, 12 * this.dpr) : Math.max(this.s * 1.6, 9 * this.dpr);
     const x = this.X(e.x), y = this.Y(e.y);
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
-    ctx.beginPath(); ctx.ellipse(x + s * 0.25, y + s * 0.35, s * 0.85, s * 0.5, 0, 0, 7); ctx.fill();
     if (highlight) {
       // telefonda da seçilsin: kalın parlayan halka + başının üstünde zıplayan ok
       const r = s * 1.5 + Math.sin(this.time * 6) * s * 0.14;
@@ -436,29 +477,100 @@ export class Renderer {
       ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(x - a, ay - a); ctx.lineTo(x + a, ay - a); ctx.lineTo(x, ay + a * 0.4); ctx.closePath(); ctx.fill(); ctx.stroke();
     }
-    ctx.fillStyle = e.stun > 0 ? '#888' : fill;
-    ctx.strokeStyle = edge;
-    ctx.lineWidth = Math.max(1.5, s * 0.18);
-    ctx.beginPath(); ctx.arc(x, y, s * 0.9, 0, 7); ctx.fill(); ctx.stroke();
-    if (highlight) {
-      // kol bandı: oyuncu diskinin kenarında parlak pembe bant
-      ctx.strokeStyle = '#ff3d7f';
-      ctx.lineWidth = Math.max(3, s * 0.32);
-      ctx.beginPath(); ctx.arc(x, y, s * 0.9, Math.PI * 0.7, Math.PI * 1.3); ctx.stroke();
-    }
-    ctx.fillStyle = luminance(fill) > 0.55 ? '#111' : '#fff';
-    ctx.font = `800 ${Math.max(9, s * 0.95)}px system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(String(e.num), x, y + 0.5);
+    this.figure(e, x, y, s, e.stun > 0 ? '#8a8a8a' : fill, edge, highlight);
     if (label) {
       ctx.font = `600 ${Math.max(9, s * 0.78)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
       ctx.fillStyle = 'rgba(0,0,0,0.55)';
       const tw = ctx.measureText(label).width + 8;
       ctx.fillRect(x - tw / 2, y - s * 2.6, tw, s * 1.1);
       ctx.fillStyle = '#fff';
       ctx.fillText(label, x, y - s * 2.05);
     }
+  }
+
+  /**
+   * Üstten görünen insan figürü: bacaklar (şort + tozluk + krampon), sallanan kollar, gövde (forma),
+   * kafa (ten rengi) ve saç. Hıza göre koşu animasyonu; özel hareketlerde poz değişir.
+   */
+  private figure(e: Ent, x: number, y: number, s: number, shirt: string, trim: string, user: boolean): void {
+    const { ctx } = this;
+    const sp = Math.hypot(e.vx || 0, e.vy || 0);
+    if (sp > 0.4) e.face = Math.atan2(e.vy, e.vx);
+    const ang = e.face ?? (e.side === 'att' ? -Math.PI / 2 : Math.PI / 2);
+    const h = Math.abs(e.id * 2654435761) >>> 0;
+    const skin = SKINS[h % SKINS.length];
+    const hair = HAIRS[(h >>> 4) % HAIRS.length];
+    const pose = e.pose && (e.poseT ?? 0) > 0 ? e.pose : null;
+    const run = pose ? 0 : Math.min(1, sp / 5.5);
+    const ph = this.time * (5 + sp * 1.7) + (h % 11);
+    const sw = Math.sin(ph) * run;
+    const R = s * 0.92;
+    // gölge (zıplarken uzaklaşır)
+    const lift = pose === 'header' || pose === 'bicycle' ? R * 0.5 : 0;
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath(); ctx.ellipse(x + R * 0.3 + lift, y + R * 0.4 + lift, R * 0.85, R * 0.55, 0, 0, 7); ctx.fill();
+    ctx.save();
+    ctx.translate(x, y - lift);
+    ctx.rotate(ang + Math.PI / 2); // yerel -y = bakış yönü
+    if (pose === 'dive' || pose === 'slide') ctx.scale(0.8, 1.35); // yere uzanmış
+    const shorts = trim;
+    const sock = shirt;
+    const limb = (x1: number, y1: number, x2: number, y2: number, w: number, c: string) => {
+      ctx.strokeStyle = c; ctx.lineWidth = w; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    };
+    // bacaklar
+    for (const side of [-1, 1]) {
+      const off = side * R * 0.27;
+      let fy = (side === -1 ? sw : -sw) * R * 0.85;
+      let fx = off;
+      if (pose === 'bicycle') { fy = side === -1 ? -R * 1.25 : -R * 0.5; fx = off * 0.6; }
+      else if (pose === 'slide') { fy = side === -1 ? -R * 1.1 : R * 0.2; }
+      else if (pose === 'skill') { fx = off + Math.sin(this.time * 18) * R * 0.35 * (side === -1 ? 1 : 0); fy = -R * 0.3; }
+      else if (pose === 'celebrate') { fy = Math.sin(this.time * 14 + side) * R * 0.3; }
+      limb(off, 0, (off + fx) / 2, fy * 0.5, R * 0.34, shorts);
+      limb((off + fx) / 2, fy * 0.5, fx, fy, R * 0.26, sock);
+      ctx.fillStyle = '#15171b';
+      ctx.beginPath(); ctx.arc(fx, fy - Math.sign(fy || -1) * R * 0.08, R * 0.15, 0, 7); ctx.fill();
+    }
+    // kollar
+    for (const side of [-1, 1]) {
+      const sx = side * R * 0.6;
+      let ex = side * R * 0.78, ey = (side === -1 ? -sw : sw) * R * 0.7;
+      if (pose === 'header') { ex = side * R * 0.95; ey = R * 0.35; }
+      else if (pose === 'bicycle') { ex = side * R * 1.1; ey = R * 0.1; }
+      else if (pose === 'dive') { ex = side * R * 0.45; ey = -R * 0.95; }
+      else if (pose === 'celebrate') { ex = side * R * 1.05; ey = -R * 0.75 - Math.abs(Math.sin(this.time * 10)) * R * 0.2; }
+      limb(sx, 0, (sx + ex) / 2, ey / 2, R * 0.24, shirt); // kol (forma)
+      limb((sx + ex) / 2, ey / 2, ex, ey, R * 0.19, e.side === 'gk' ? '#f2f2f2' : skin); // ön kol (kaleci eldiveni)
+    }
+    // gövde
+    ctx.fillStyle = shirt;
+    ctx.strokeStyle = trim;
+    ctx.lineWidth = Math.max(1, R * 0.12);
+    ctx.beginPath(); ctx.ellipse(0, 0, R * 0.66, R * 0.38, 0, 0, 7); ctx.fill(); ctx.stroke();
+    if (user) {
+      // kaptan / kontrol bandı: sol kolda pembe bant
+      limb(-R * 0.62, -R * 0.05, -R * 0.62, R * 0.12, R * 0.3, '#ff3d7f');
+    }
+    // kafa + saç (saç kafanın arka yarısında)
+    ctx.fillStyle = skin;
+    ctx.beginPath(); ctx.arc(0, -R * 0.08, R * 0.31, 0, 7); ctx.fill();
+    ctx.fillStyle = hair;
+    ctx.beginPath(); ctx.arc(0, -R * 0.04, R * 0.3, -0.15, Math.PI + 0.15); ctx.fill();
+    ctx.restore();
+    // sırt numarası (her zaman okunur yönde)
+    const nx = x - Math.cos(ang) * R * 0.38, ny = y - lift - Math.sin(ang) * R * 0.38;
+    ctx.font = `800 ${Math.max(8, R * 0.62)}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = Math.max(1.5, R * 0.14);
+    ctx.strokeStyle = luminance(shirt) > 0.55 ? 'rgba(255,255,255,0.8)' : 'rgba(0,0,0,0.65)';
+    ctx.strokeText(String(e.num), nx, ny);
+    ctx.fillStyle = luminance(shirt) > 0.55 ? '#111' : '#fff';
+    ctx.fillText(String(e.num), nx, ny);
   }
 
   drawBall(bx: number, by: number, bz: number, trail?: { x: number; y: number; z: number }[]): void {
@@ -712,6 +824,10 @@ export class Renderer {
     ctx.fillRect(this.X(-1.6), scanY, 71.2 * s, s * 1.2);
   }
 }
+
+const FAN_SKINS = ['#f1c9a5', '#e0ac85', '#c68863', '#9a6542', '#6e4529'];
+const SKINS = ['#f1c9a5', '#e0ac85', '#c68863', '#9a6542', '#6e4529', '#f5d3b8'];
+const HAIRS = ['#1d1612', '#3b2618', '#6b4423', '#c9a24a', '#151515', '#8a3b1d', '#d8d2c4'];
 
 function mulberry(seed: number) {
   let a = seed | 0;
