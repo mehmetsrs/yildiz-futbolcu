@@ -1,4 +1,4 @@
-import { GOAL_L, GOAL_R, GOAL_C, type MomentState, type Ent } from './moment';
+import { GOAL_L, GOAL_R, GOAL_C, GOAL_H, type MomentState, type Ent } from './moment';
 import type { VarScene } from '../engine/var';
 import type { Atmosphere } from '../engine/atmosphere';
 import type { StadiumProfile } from '../data/stadiums';
@@ -12,6 +12,8 @@ const VX0 = -9, VX1 = 77, VY0 = -10;
 const VW = VX1 - VX0;
 let VY1 = 44; // ekran oranına göre uzar (dikey telefonda daha derin saha)
 let VH = VY1 - VY0;
+/** Yükseklik (z, metre) → ekranda yukarı kayma çarpanı (3/4 kamera). */
+const ZK = 1.05;
 
 interface Fan { x: number; y: number; c: string; ph: number; away: boolean }
 interface Seat { x: number; y: number; c: string }
@@ -25,6 +27,7 @@ export class Renderer {
   fans: Fan[] = [];
   seats: Seat[] = [];
   parts: Particle[] = [];
+  ballSpin = 0;
   excite = 0; // 0-1 tribün coşkusu
   time = 0;
   invader: { t: number; x: number; y: number; sx: number[]; sy: number[] } | null = null;
@@ -74,6 +77,45 @@ export class Renderer {
     this.s = Math.min(W / VW, H / VH);
     this.ox = (W - VW * this.s) / 2;
     this.oy = (H - VH * this.s) / 2;
+    this.baseS = this.s; this.baseOx = this.ox; this.baseOy = this.oy;
+    if (this.camOn) this.applyCam();
+  }
+
+  // --- TV kamerası: topu takip eder, yakınlaşır (telefonda daha yakın)
+  baseS = 1; baseOx = 0; baseOy = 0;
+  camOn = false; camX = 34; camY = 20; camZ = 1;
+  private camLast = 0;
+  /** Kamerayı tüm sahaya geri al. */
+  camOff(): void {
+    this.camOn = false;
+    this.s = this.baseS; this.ox = this.baseOx; this.oy = this.baseOy;
+  }
+  /** (x,y) noktasını takip et. visW: dikey ekranda görünen genişlik (m); yatayda yükseklik. */
+  follow(x: number, y: number, visW: number, snap = false): void {
+    const W = this.canvas.width, H = this.canvas.height;
+    const portrait = H > W * 1.05;
+    const sT = portrait ? W / visW : H / (visW * 0.78);
+    const zT = Math.max(1, sT / this.baseS);
+    const now = performance.now();
+    const dt = Math.min(0.1, this.camLast ? (now - this.camLast) / 1000 : 1);
+    this.camLast = now;
+    const k = snap || !this.camOn ? 1 : Math.min(1, dt * 3.2);
+    this.camX += (x - this.camX) * k;
+    this.camY += (y - this.camY) * k;
+    this.camZ += (zT - this.camZ) * (snap || !this.camOn ? 1 : Math.min(1, dt * 2));
+    this.camOn = true;
+    this.applyCam();
+  }
+  private applyCam(): void {
+    const W = this.canvas.width, H = this.canvas.height;
+    const s = this.baseS * this.camZ;
+    const hw = W / 2 / s, hh = H / 2 / s;
+    const cx = hw * 2 >= VW ? (VX0 + VX1) / 2 : Math.min(VX1 - hw, Math.max(VX0 + hw, this.camX));
+    const cy = hh * 2 >= VH ? (VY0 + VY1) / 2 : Math.min(VY1 - hh, Math.max(VY0 + hh, this.camY));
+    this.camX = cx; this.camY = cy;
+    this.s = s;
+    this.ox = W / 2 - (cx - VX0) * s;
+    this.oy = H / 2 - (cy - VY0) * s;
   }
 
   X = (x: number) => this.ox + (x - VX0) * this.s;
@@ -366,6 +408,14 @@ export class Renderer {
       ctx.fillStyle = i % 2 ? '#2f8f3a' : '#2a8434';
       ctx.fillRect(this.X(-1.6), this.Y(-1.6 + (depth / stripes) * i), 71.2 * s, (depth / stripes) * s + 1);
     }
+    const gp = grassPattern(ctx);
+    if (gp) { ctx.fillStyle = gp; ctx.fillRect(this.X(-1.6), this.Y(-1.6), 71.2 * s, depth * s); }
+    // kenarlara doğru hafif kararma (stadyum gölgesi)
+    {
+      const vg = ctx.createLinearGradient(this.X(-1.6), 0, this.X(69.6), 0);
+      vg.addColorStop(0, 'rgba(0,0,0,0.16)'); vg.addColorStop(0.18, 'rgba(0,0,0,0)'); vg.addColorStop(0.82, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.12)');
+      ctx.fillStyle = vg; ctx.fillRect(this.X(-1.6), this.Y(-1.6), 71.2 * s, depth * s);
+    }
     const pc = this.cond?.pitch;
     if (pc && pc !== 'iyi') {
       const tint: Record<string, string> = { islak: 'rgba(10,40,70,0.22)', agir: 'rgba(70,50,20,0.16)', camur: 'rgba(80,55,25,0.26)', karli: 'rgba(240,244,250,0.72)', donmus: 'rgba(215,232,250,0.38)' };
@@ -402,17 +452,54 @@ export class Renderer {
     ctx.fillStyle = '#fff';
     ctx.beginPath(); ctx.arc(this.X(34), this.Y(11), s * 0.2, 0, 7); ctx.fill();
     for (const cx of [0, 68]) { ctx.beginPath(); ctx.arc(this.X(cx), this.Y(0), s, cx ? Math.PI / 2 : 0, cx ? Math.PI : Math.PI / 2); ctx.stroke(); }
-    // kale + ağ
-    const gx = this.X(GOAL_L), gy = this.Y(-1.8), gw = (GOAL_R - GOAL_L) * s, gh = 1.8 * s;
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    ctx.fillRect(gx, gy, gw, gh);
-    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-    ctx.lineWidth = 1;
-    for (let i = 0; i <= 14; i++) { ctx.beginPath(); ctx.moveTo(gx + (gw / 14) * i, gy); ctx.lineTo(gx + (gw / 14) * i, gy + gh); ctx.stroke(); }
-    for (let i = 0; i <= 4; i++) { ctx.beginPath(); ctx.moveTo(gx, gy + (gh / 4) * i); ctx.lineTo(gx + gw, gy + (gh / 4) * i); ctx.stroke(); }
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = Math.max(2, s * 0.25);
-    ctx.beginPath(); ctx.moveTo(gx, this.Y(0)); ctx.lineTo(gx, gy); ctx.lineTo(gx + gw, gy); ctx.lineTo(gx + gw, this.Y(0)); ctx.stroke();
+    this.drawGoal3d();
+  }
+
+  /** 3/4 kamerada kale: arkaya doğru ağ kutusu, dikey direkler, üst direk. */
+  drawGoal3d(): void {
+    const { ctx, s } = this;
+    const D = 1.9, ZH = GOAL_H * ZK * s, backH = GOAL_H * 0.75 * ZK * s;
+    const P = (x: number, y: number, zpx: number) => [this.X(x), this.Y(y) - zpx] as const;
+    const [flx, fly] = P(GOAL_L, 0, 0), [frx] = P(GOAL_R, 0, 0);
+    const [, ftop] = P(GOAL_L, 0, ZH);
+    const [blx, bly] = P(GOAL_L, -D, 0), [brx] = P(GOAL_R, -D, 0);
+    const [, btop] = P(GOAL_L, -D, backH);
+    // ağ kutusu (arka, üst, yanlar)
+    ctx.fillStyle = 'rgba(235,240,245,0.22)';
+    ctx.beginPath(); ctx.moveTo(blx, bly); ctx.lineTo(blx, btop); ctx.lineTo(brx, btop); ctx.lineTo(brx, bly); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(flx, ftop); ctx.lineTo(blx, btop); ctx.lineTo(brx, btop); ctx.lineTo(frx, ftop); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(240,244,248,0.45)';
+    ctx.lineWidth = Math.max(1, s * 0.03);
+    const n = 16;
+    ctx.beginPath();
+    for (let i = 0; i <= n; i++) {
+      const xb = blx + ((brx - blx) * i) / n, xf = flx + ((frx - flx) * i) / n;
+      ctx.moveTo(xb, bly); ctx.lineTo(xb, btop); ctx.lineTo(xf, ftop); // arka dikey + üst
+    }
+    for (let j = 1; j <= 5; j++) {
+      const yb = bly + ((btop - bly) * j) / 6;
+      ctx.moveTo(blx, yb); ctx.lineTo(brx, yb);
+    }
+    for (let j = 1; j <= 3; j++) {
+      const k = j / 4;
+      ctx.moveTo(flx + (blx - flx) * k, ftop + (btop - ftop) * k); ctx.lineTo(frx + (brx - frx) * k, ftop + (btop - ftop) * k);
+    }
+    // yan ağlar
+    for (const [fx0, bx0] of [[flx, blx], [frx, brx]]) {
+      ctx.moveTo(fx0, fly); ctx.lineTo(bx0, bly); ctx.lineTo(bx0, btop); ctx.lineTo(fx0, ftop);
+      for (let j = 1; j <= 4; j++) { const k = j / 5; ctx.moveTo(fx0, fly + (ftop - fly) * k); ctx.lineTo(bx0, bly + (btop - bly) * k); }
+    }
+    ctx.stroke();
+    // direklerin gölgesi
+    ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+    ctx.lineWidth = Math.max(2, s * 0.14);
+    ctx.beginPath(); ctx.moveTo(flx, fly); ctx.lineTo(flx + ZH * 0.35, fly + ZH * 0.1); ctx.moveTo(frx, fly); ctx.lineTo(frx + ZH * 0.35, fly + ZH * 0.1); ctx.stroke();
+    // direkler + üst direk
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = Math.max(2, s * 0.14);
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(flx, fly); ctx.lineTo(flx, ftop); ctx.lineTo(frx, ftop); ctx.lineTo(frx, fly); ctx.stroke();
+    ctx.lineCap = 'butt';
   }
 
   drawParticles(): void {
@@ -458,47 +545,58 @@ export class Renderer {
 
   drawPlayer(e: Ent, fill: string, edge: string, highlight = false, label?: string): void {
     const { ctx } = this;
-    // küçük ekranlarda oyuncular en az ~7 CSS px, kontrol ettiğin oyuncu ~10 CSS px ölçekle çizilir
-    // oyuncular gerçek boyutun ~1.6 katı çizilir (okunurluk); küçük ekranda alt sınır var
-    const s = highlight ? Math.max(this.s * 1.75, 12 * this.dpr) : Math.max(this.s * 1.6, 9 * this.dpr);
+    // 3/4 açılı figür: u = boy birimi (boy ≈ 2u). Gerçek boyuttan biraz büyük; küçük ekranda alt sınır var.
+    const u = highlight ? Math.max(this.s * 1.38, 14 * this.dpr) : Math.max(this.s * 1.25, 12 * this.dpr);
     const x = this.X(e.x), y = this.Y(e.y);
     if (highlight) {
-      // telefonda da seçilsin: kalın parlayan halka + başının üstünde zıplayan ok
-      const r = s * 1.5 + Math.sin(this.time * 6) * s * 0.14;
-      ctx.fillStyle = 'rgba(255,212,0,0.18)';
-      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+      // hareket alanı: yarı saydam büyük daire + ayak altında dolu disk
+      const zr = Math.max(u * 2.2, this.s * 6);
+      const zg = ctx.createRadialGradient(x, y, zr * 0.2, x, y, zr);
+      zg.addColorStop(0, 'rgba(255,255,255,0.10)'); zg.addColorStop(0.85, 'rgba(255,255,255,0.16)'); zg.addColorStop(1, 'rgba(255,255,255,0.0)');
+      ctx.fillStyle = zg;
+      ctx.beginPath(); ctx.ellipse(x, y, zr, zr * 0.62, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = 'rgba(255,61,127,0.55)';
+      ctx.beginPath(); ctx.ellipse(x, y, u * 0.55, u * 0.27, 0, 0, 7); ctx.fill();
+      // ayağının altında parlayan halka + başının üstünde zıplayan ok
+      const r = u * 0.75 + Math.sin(this.time * 6) * u * 0.06;
+      ctx.fillStyle = 'rgba(255,212,0,0.22)';
+      ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.5, 0, 0, 7); ctx.fill();
       ctx.strokeStyle = '#ffd400';
-      ctx.lineWidth = s * 0.28;
-      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.stroke();
-      const a = s * 0.8;
-      const ay = y - s * 3.5 - Math.abs(Math.sin(this.time * 5)) * a * 0.6;
+      ctx.lineWidth = Math.max(2 * this.dpr, u * 0.1);
+      ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.5, 0, 0, 7); ctx.stroke();
+      const a = u * 0.32;
+      const ay = y - u * 2.55 - Math.abs(Math.sin(this.time * 5)) * a * 0.8;
       ctx.fillStyle = '#ff3d7f';
       ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = Math.max(1.5, this.dpr);
       ctx.beginPath(); ctx.moveTo(x - a, ay - a); ctx.lineTo(x + a, ay - a); ctx.lineTo(x, ay + a * 0.4); ctx.closePath(); ctx.fill(); ctx.stroke();
     }
-    this.figure(e, x, y, s, e.stun > 0 ? '#8a8a8a' : fill, edge, highlight);
+    this.figure(e, x, y, u, e.stun > 0 ? '#8a8a8a' : fill, edge, highlight);
     if (label) {
-      ctx.font = `600 ${Math.max(9, s * 0.78)}px system-ui, sans-serif`;
+      const fs = Math.max(10 * this.dpr, Math.min(u * 0.42, 15 * this.dpr));
+      ctx.font = `700 ${fs}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
       const tw = ctx.measureText(label).width + 8;
-      ctx.fillRect(x - tw / 2, y - s * 2.6, tw, s * 1.1);
+      const ly = y - u * (highlight ? 3.15 : 2.35);
+      ctx.fillRect(x - tw / 2, ly - fs * 0.65, tw, fs * 1.3);
       ctx.fillStyle = '#fff';
-      ctx.fillText(label, x, y - s * 2.05);
+      ctx.fillText(label, x, ly);
     }
   }
 
   /**
-   * Üstten görünen insan figürü: bacaklar (şort + tozluk + krampon), sallanan kollar, gövde (forma),
-   * kafa (ten rengi) ve saç. Hıza göre koşu animasyonu; özel hareketlerde poz değişir.
+   * Yukarıdan eğik (3/4) bakan kameraya göre ayakta duran insan figürü: zemine düşen gölge, kramponlar,
+   * tozluk, şort, gölgeli forma, sallanan kollar, ten rengi ve saç. Yöne göre yüz ya da sırt (numara) görünür.
+   * Kafa, balıklama, rövaşata, kayma, çalım ve sevinç pozları.
    */
-  private figure(e: Ent, x: number, y: number, s: number, shirt: string, trim: string, user: boolean): void {
+  private figure(e: Ent, x: number, y: number, u: number, shirt: string, trim: string, user: boolean): void {
     const { ctx } = this;
     const sp = Math.hypot(e.vx || 0, e.vy || 0);
     if (sp > 0.4) e.face = Math.atan2(e.vy, e.vx);
     const ang = e.face ?? (e.side === 'att' ? -Math.PI / 2 : Math.PI / 2);
+    const fx = Math.cos(ang), fy = Math.sin(ang);
     const h = Math.abs(e.id * 2654435761) >>> 0;
     const skin = SKINS[h % SKINS.length];
     const hair = HAIRS[(h >>> 4) % HAIRS.length];
@@ -506,92 +604,241 @@ export class Renderer {
     const run = pose ? 0 : Math.min(1, sp / 5.5);
     const ph = this.time * (5 + sp * 1.7) + (h % 11);
     const sw = Math.sin(ph) * run;
-    const R = s * 0.92;
-    // gölge (zıplarken uzaklaşır)
-    const lift = pose === 'header' || pose === 'bicycle' ? R * 0.5 : 0;
-    ctx.fillStyle = 'rgba(0,0,0,0.3)';
-    ctx.beginPath(); ctx.ellipse(x + R * 0.3 + lift, y + R * 0.4 + lift, R * 0.85, R * 0.55, 0, 0, 7); ctx.fill();
+    const back = fy < -0.2; // kameradan uzaklaşıyor: sırtı görünür
+    const side = Math.abs(fx) > 0.75; // profilden
+    const dir = fx >= 0 ? 1 : -1;
+    // zıplama yüksekliği
+    let lift = 0, rot = 0;
+    if (pose === 'header') lift = u * 0.55 * Math.sin(Math.min(1, (0.9 - (e.poseT ?? 0)) / 0.9) * Math.PI) + u * 0.1;
+    else if (pose === 'bicycle') { lift = u * 0.9; rot = dir * Math.PI * 0.9; }
+    else if (pose === 'dive') { lift = u * 0.45; rot = dir * Math.PI * 0.5; }
+    else if (pose === 'slide') { rot = dir * Math.PI * 0.42; }
+    else if (pose === 'celebrate') lift = Math.abs(Math.sin(this.time * 7)) * u * 0.3;
+    else lift = run * Math.abs(Math.sin(ph)) * u * 0.05;
+    // gölge (güneş sağ-arkadan): zıplayınca küçülür
+    const shK = 1 - Math.min(0.5, lift / (u * 2));
+    ctx.fillStyle = 'rgba(0,0,0,0.32)';
+    ctx.beginPath();
+    ctx.ellipse(x + u * 0.28, y + u * 0.02, u * 0.55 * shK * (rot ? 1.6 : 1), u * 0.17 * shK, -0.25, 0, 7);
+    ctx.fill();
     ctx.save();
     ctx.translate(x, y - lift);
-    ctx.rotate(ang + Math.PI / 2); // yerel -y = bakış yönü
-    if (pose === 'dive' || pose === 'slide') ctx.scale(0.8, 1.35); // yere uzanmış
-    const shorts = trim;
-    const sock = shirt;
+    if (rot) { ctx.translate(0, -u * 0.95); ctx.rotate(rot); ctx.translate(0, u * 0.95); }
     const limb = (x1: number, y1: number, x2: number, y2: number, w: number, c: string) => {
       ctx.strokeStyle = c; ctx.lineWidth = w; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
     };
-    // bacaklar
-    for (const side of [-1, 1]) {
-      const off = side * R * 0.27;
-      let fy = (side === -1 ? sw : -sw) * R * 0.85;
-      let fx = off;
-      if (pose === 'bicycle') { fy = side === -1 ? -R * 1.25 : -R * 0.5; fx = off * 0.6; }
-      else if (pose === 'slide') { fy = side === -1 ? -R * 1.1 : R * 0.2; }
-      else if (pose === 'skill') { fx = off + Math.sin(this.time * 18) * R * 0.35 * (side === -1 ? 1 : 0); fy = -R * 0.3; }
-      else if (pose === 'celebrate') { fy = Math.sin(this.time * 14 + side) * R * 0.3; }
-      limb(off, 0, (off + fx) / 2, fy * 0.5, R * 0.34, shorts);
-      limb((off + fx) / 2, fy * 0.5, fx, fy, R * 0.26, sock);
-      ctx.fillStyle = '#15171b';
-      ctx.beginPath(); ctx.arc(fx, fy - Math.sign(fy || -1) * R * 0.08, R * 0.15, 0, 7); ctx.fill();
+    const hipY = -u * 0.92;
+    // bacaklar (arka bacak önce)
+    const legs = [-1, 1].map((sd) => {
+      let lx = sd * u * 0.11, ly = 0;
+      const stride = (sd === -1 ? sw : -sw);
+      if (side) { lx = sd * u * 0.05 + stride * dir * u * 0.38; ly = -Math.max(0, -stride) * u * 0.16; }
+      else { lx = sd * u * 0.12; ly = -Math.max(0, stride) * u * 0.22 + (back ? 0 : 0); }
+      if (pose === 'skill' && sd === 1) { lx = Math.sin(this.time * 18) * u * 0.35; ly = -u * 0.12; }
+      if (pose === 'bicycle') { lx = sd * u * 0.1 + (sd === 1 ? dir * u * 0.3 : 0); ly = sd === 1 ? -u * 0.15 : 0; }
+      if (pose === 'header' || pose === 'celebrate') { lx = sd * u * 0.14; ly = sd === -1 ? -u * 0.18 : 0; }
+      const kx = (sd * u * 0.1 + lx) / 2 + (side ? dir * u * 0.06 * Math.abs(stride) : 0);
+      const ky = (hipY + ly) / 2 + u * 0.02;
+      return { sd, lx, ly, kx, ky };
+    });
+    for (const L of legs) {
+      limb(L.sd * u * 0.1, hipY + u * 0.06, L.kx, L.ky, u * 0.17, skin); // baldır
+      limb(L.kx, L.ky, L.lx, L.ly - u * 0.06, u * 0.15, trim === shirt ? '#f2f2f2' : shirt); // tozluk
+      ctx.fillStyle = '#121418';
+      ctx.beginPath(); ctx.ellipse(L.lx + (side ? dir * u * 0.05 : 0), L.ly - u * 0.03, u * (side ? 0.13 : 0.09), u * 0.06, 0, 0, 7); ctx.fill();
     }
+    // şort
+    ctx.fillStyle = trim;
+    ctx.beginPath(); ctx.roundRect(-u * 0.24, hipY - u * 0.1, u * 0.48, u * 0.3, u * 0.06); ctx.fill();
     // kollar
-    for (const side of [-1, 1]) {
-      const sx = side * R * 0.6;
-      let ex = side * R * 0.78, ey = (side === -1 ? -sw : sw) * R * 0.7;
-      if (pose === 'header') { ex = side * R * 0.95; ey = R * 0.35; }
-      else if (pose === 'bicycle') { ex = side * R * 1.1; ey = R * 0.1; }
-      else if (pose === 'dive') { ex = side * R * 0.45; ey = -R * 0.95; }
-      else if (pose === 'celebrate') { ex = side * R * 1.05; ey = -R * 0.75 - Math.abs(Math.sin(this.time * 10)) * R * 0.2; }
-      limb(sx, 0, (sx + ex) / 2, ey / 2, R * 0.24, shirt); // kol (forma)
-      limb((sx + ex) / 2, ey / 2, ex, ey, R * 0.19, e.side === 'gk' ? '#f2f2f2' : skin); // ön kol (kaleci eldiveni)
+    const sh = -u * 1.5;
+    const arms = [-1, 1].map((sd) => {
+      let hx = sd * u * 0.3 + (side ? -sw * sd * dir * u * 0.28 : 0), hy = -u * 1.02 + (side ? 0 : sw * sd * u * 0.1);
+      if (pose === 'header') { hx = sd * u * 0.48; hy = -u * 1.35; }
+      else if (pose === 'celebrate') { hx = sd * u * 0.42; hy = -u * 2.15 - Math.abs(Math.sin(this.time * 10)) * u * 0.1; }
+      else if (pose === 'dive') { hx = sd * u * 0.18; hy = -u * 2.1; }
+      else if (pose === 'bicycle' || pose === 'slide') { hx = sd * u * 0.55; hy = -u * 1.3; }
+      else if (e.side === 'gk') { hx = sd * u * 0.42; hy = -u * 1.15; }
+      return { sd, hx, hy };
+    });
+    const drawArm = (A: { sd: number; hx: number; hy: number }) => {
+      const sx = A.sd * u * 0.24;
+      const ex = (sx + A.hx) / 2, ey = (sh + A.hy) / 2;
+      limb(sx, sh + u * 0.04, ex, ey, u * 0.14, shirt);
+      limb(ex, ey, A.hx, A.hy, u * 0.11, skin);
+      if (e.side === 'gk') { ctx.fillStyle = '#f4f4f4'; ctx.beginPath(); ctx.arc(A.hx, A.hy, u * 0.085, 0, 7); ctx.fill(); }
+      if (user && A.sd === -1) limb(sx + (ex - sx) * 0.3, sh + (ey - sh) * 0.3, sx + (ex - sx) * 0.55, sh + (ey - sh) * 0.55, u * 0.16, '#ff3d7f');
+    };
+    if (back) arms.forEach(drawArm);
+    // gövde (forma) – soldan ışık
+    const tg = ctx.createLinearGradient(-u * 0.3, 0, u * 0.3, 0);
+    tg.addColorStop(0, lighten(shirt, 0.18)); tg.addColorStop(1, darken(shirt, 0.22));
+    ctx.fillStyle = tg;
+    const tw = side ? u * 0.36 : u * 0.5;
+    ctx.beginPath(); ctx.roundRect(-tw / 2, -u * 1.6, tw, u * 0.72, [u * 0.14, u * 0.14, u * 0.07, u * 0.07]); ctx.fill();
+    ctx.strokeStyle = darken(shirt, 0.35); ctx.lineWidth = Math.max(1, u * 0.025); ctx.stroke();
+    // yaka
+    ctx.fillStyle = trim;
+    ctx.fillRect(-u * 0.1, -u * 1.6, u * 0.2, u * 0.05);
+    // sırt numarası
+    if (back && u > 14) {
+      ctx.font = `800 ${u * 0.32}px system-ui, sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = luminance(shirt) > 0.55 ? '#111' : '#fff';
+      ctx.fillText(String(e.num), 0, -u * 1.24);
+    } else if (!back && u > 18) {
+      ctx.font = `800 ${u * 0.16}px system-ui, sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = luminance(shirt) > 0.55 ? '#111' : '#fff';
+      ctx.fillText(String(e.num), u * 0.1, -u * 1.42);
     }
-    // gövde
-    ctx.fillStyle = shirt;
-    ctx.strokeStyle = trim;
-    ctx.lineWidth = Math.max(1, R * 0.12);
-    ctx.beginPath(); ctx.ellipse(0, 0, R * 0.66, R * 0.38, 0, 0, 7); ctx.fill(); ctx.stroke();
-    if (user) {
-      // kaptan / kontrol bandı: sol kolda pembe bant
-      limb(-R * 0.62, -R * 0.05, -R * 0.62, R * 0.12, R * 0.3, '#ff3d7f');
-    }
-    // kafa + saç (saç kafanın arka yarısında)
+    if (!back) arms.forEach(drawArm);
+    // boyun + kafa
+    limb(0, -u * 1.6, 0, -u * 1.68, u * 0.12, darken(skin, 0.12));
+    const hx = side ? dir * u * 0.03 : 0, hy = -u * 1.84;
     ctx.fillStyle = skin;
-    ctx.beginPath(); ctx.arc(0, -R * 0.08, R * 0.31, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(hx, hy, u * 0.17, u * 0.2, 0, 0, 7); ctx.fill();
     ctx.fillStyle = hair;
-    ctx.beginPath(); ctx.arc(0, -R * 0.04, R * 0.3, -0.15, Math.PI + 0.15); ctx.fill();
+    ctx.beginPath();
+    if (back) ctx.ellipse(hx, hy - u * 0.02, u * 0.175, u * 0.19, 0, 0, 7);
+    else if (side) ctx.ellipse(hx - dir * u * 0.04, hy - u * 0.07, u * 0.16, u * 0.13, 0, 0, 7);
+    else ctx.ellipse(hx, hy - u * 0.1, u * 0.17, u * 0.11, 0, Math.PI, 0);
+    ctx.fill();
+    if (!back && u > 22) {
+      ctx.fillStyle = '#1a1a1a';
+      if (side) { ctx.beginPath(); ctx.arc(hx + dir * u * 0.09, hy - u * 0.01, u * 0.022, 0, 7); ctx.fill(); }
+      else for (const ex of [-1, 1]) { ctx.beginPath(); ctx.arc(hx + ex * u * 0.06, hy - u * 0.01, u * 0.022, 0, 7); ctx.fill(); }
+    }
     ctx.restore();
-    // sırt numarası (her zaman okunur yönde)
-    const nx = x - Math.cos(ang) * R * 0.38, ny = y - lift - Math.sin(ang) * R * 0.38;
-    ctx.font = `800 ${Math.max(8, R * 0.62)}px system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineWidth = Math.max(1.5, R * 0.14);
-    ctx.strokeStyle = luminance(shirt) > 0.55 ? 'rgba(255,255,255,0.8)' : 'rgba(0,0,0,0.65)';
-    ctx.strokeText(String(e.num), nx, ny);
-    ctx.fillStyle = luminance(shirt) > 0.55 ? '#111' : '#fff';
-    ctx.fillText(String(e.num), nx, ny);
+    // uzak/küçük çizimde numara figürün üstünde okunur kalsın
+    if (u <= 14) {
+      ctx.font = `800 ${Math.max(8, u * 0.5)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      ctx.strokeText(String(e.num), x, y - lift - u * 1.24);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(String(e.num), x, y - lift - u * 1.24);
+    }
   }
 
-  drawBall(bx: number, by: number, bz: number, trail?: { x: number; y: number; z: number }[]): void {
+  drawBall(bx: number, by: number, bz: number, trail?: { x: number; y: number; z: number }[], spin = 0, hot = 0): void {
     const { ctx, s } = this;
     if (trail && trail.length > 1) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-      ctx.lineWidth = Math.max(1, s * 0.15);
-      ctx.beginPath();
-      trail.forEach((p, i) => (i ? ctx.lineTo(this.X(p.x), this.Y(p.y - p.z * 0.35)) : ctx.moveTo(this.X(p.x), this.Y(p.y - p.z * 0.35))));
-      ctx.stroke();
+      // kuyruklu yıldız izi: sona doğru incelir, sert şutta turuncuya döner
+      const n = trail.length;
+      ctx.save();
+      ctx.lineCap = 'round';
+      if (hot > 0.5) { ctx.shadowColor = 'rgba(255,150,40,0.9)'; ctx.shadowBlur = s * 0.8; }
+      for (let i = 1; i < n; i++) {
+        const a = trail[i - 1], b = trail[i];
+        const k = i / n;
+        ctx.strokeStyle = hot > 0.5 ? `rgba(255,${Math.round(230 - 120 * k * hot)},${Math.round(160 - 140 * k)},${0.15 + k * 0.6})` : `rgba(255,255,255,${0.08 + k * 0.5})`;
+        ctx.lineWidth = Math.max(1, s * (0.08 + k * (0.32 + hot * 0.25)));
+        ctx.beginPath();
+        ctx.moveTo(this.X(a.x), this.Y(a.y) - a.z * ZK * s);
+        ctx.lineTo(this.X(b.x), this.Y(b.y) - b.z * ZK * s);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
-    ctx.fillStyle = 'rgba(0,0,0,0.35)';
-    ctx.beginPath(); ctx.ellipse(this.X(bx), this.Y(by), s * 0.38, s * 0.24, 0, 0, 7); ctx.fill();
-    const r = s * (0.36 + bz * 0.05);
-    const cx = this.X(bx), cy = this.Y(by - bz * 0.35);
+    // gölge: top yükseldikçe küçülür ve soluklaşır
+    const sh = Math.max(0.45, 1 - bz * 0.12);
+    ctx.fillStyle = `rgba(0,0,0,${0.38 * sh})`;
+    ctx.beginPath(); ctx.ellipse(this.X(bx) + bz * s * 0.15, this.Y(by), Math.max(3 * this.dpr, s * 0.24) * sh, Math.max(2 * this.dpr, s * 0.12) * sh, 0, 0, 7); ctx.fill();
+    const r = Math.max(3.2 * this.dpr, s * (0.21 + bz * 0.025));
+    const cx = this.X(bx), cy = this.Y(by) - bz * ZK * s;
     const g = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.1, cx, cy, r);
     const snowBall = this.cond?.pitch === 'karli' || this.cond?.weather === 'kar';
     g.addColorStop(0, snowBall ? '#ffd08a' : '#ffffff'); g.addColorStop(1, snowBall ? '#ff7a1a' : '#bfc5cc');
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill();
-    ctx.strokeStyle = '#333'; ctx.lineWidth = 1; ctx.stroke();
+    // dönen yamalar
+    ctx.save();
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.clip();
+    ctx.fillStyle = 'rgba(30,30,40,0.75)';
+    const rot = spin;
+    for (let i = 0; i < 3; i++) {
+      const a = rot + (i * Math.PI * 2) / 3;
+      const px = cx + Math.cos(a) * r * 0.62, py = cy + Math.sin(a) * r * 0.62 * 0.8;
+      ctx.beginPath(); ctx.arc(px, py, r * 0.28, 0, 7); ctx.fill();
+    }
+    ctx.beginPath(); ctx.arc(cx + Math.cos(rot * 0.7) * r * 0.1, cy, r * 0.22, 0, 7); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = '#333'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.stroke();
+  }
+
+  /** Gol: arka ağ topun çarptığı yerde geriye doğru esner, dalgalanır. */
+  private drawNetBulge(net: { x: number; z: number; t: number }): void {
+    const { ctx, s } = this;
+    const k = Math.min(1, net.t / 0.18);
+    const wob = Math.exp(-net.t * 2.2) * Math.cos(net.t * 16);
+    const depth = (0.9 * k + 0.5 * wob) * s; // ekranda yukarı (geriye) itme
+    const D = 1.9, top = GOAL_H * 0.75;
+    const pt = (x: number, z: number) => {
+      const pull = Math.max(0, 1 - ((x - net.x) / 2.4) ** 2 - ((z - net.z * 0.75) / 1.3) ** 2);
+      return [this.X(x), this.Y(-D) - z * ZK * s - depth * pull] as const;
+    };
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = Math.max(1, s * 0.04);
+    ctx.beginPath();
+    for (let i = 0; i <= 16; i++) {
+      const x = GOAL_L + ((GOAL_R - GOAL_L) * i) / 16;
+      for (let j = 0; j <= 8; j++) { const [px, py] = pt(x, (top * j) / 8); if (j) ctx.lineTo(px, py); else ctx.moveTo(px, py); }
+    }
+    for (let j = 0; j <= 6; j++) {
+      const z = (top * j) / 6;
+      for (let i = 0; i <= 24; i++) { const [px, py] = pt(GOAL_L + ((GOAL_R - GOAL_L) * i) / 24, z); if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py); }
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** Vuruş anı: çarpma halkası ve kıvılcım. */
+  private drawKickFx(fx: { x: number; y: number; t: number; kind: string }): void {
+    const { ctx } = this;
+    const u = Math.max(this.s, 9 * this.dpr);
+    const k = fx.t / 0.6;
+    const cx = this.X(fx.x), cy = this.Y(fx.y - (fx.kind === 'shot' ? 0 : 0.7));
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 1 - k);
+    ctx.strokeStyle = fx.kind === 'shot' ? '#ffffff' : '#ffd400';
+    ctx.lineWidth = Math.max(2 * this.dpr, u * 0.25 * (1 - k));
+    ctx.beginPath(); ctx.arc(cx, cy, u * (0.6 + k * 2.6), 0, 7); ctx.stroke();
+    // kıvılcım çizgileri
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + 0.3;
+      const r0 = u * (0.8 + k * 1.5), r1 = u * (1.4 + k * 2.6);
+      ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** Gol başlığı: büyüyerek gelen, parlayan yazı. */
+  private drawGoalBanner(text: string, t: number): void {
+    const { ctx } = this;
+    const W = this.canvas.width, H = this.canvas.height;
+    const k = Math.min(1, t / 0.35);
+    const sc = 0.4 + 0.6 * (1 - Math.pow(1 - k, 3)) + Math.sin(t * 6) * 0.02;
+    const fs = Math.min(W / (text.length * 0.62), H * 0.13);
+    ctx.save();
+    ctx.translate(W / 2, H * 0.3);
+    ctx.scale(sc, sc);
+    ctx.rotate(-0.05);
+    ctx.font = `900 ${fs}px system-ui, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = fs * 0.16;
+    ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+    ctx.strokeText(text, 0, 0);
+    const g = ctx.createLinearGradient(0, -fs / 2, 0, fs / 2);
+    g.addColorStop(0, '#fff6a8'); g.addColorStop(0.5, '#ffd400'); g.addColorStop(1, '#ff8a00');
+    ctx.fillStyle = g;
+    ctx.shadowColor = 'rgba(255,200,0,0.8)'; ctx.shadowBlur = fs * 0.4;
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
   }
 
   /** Gece ışıkları, yağmur, kar ve sis katmanı (en üstte çizilir). */
@@ -648,14 +895,26 @@ export class Renderer {
 
   /** Kontrol edilen pozisyonu çizer. */
   drawMoment(st: MomentState, aim: { active: boolean; x: number; y: number; power: number; curve: number; chip: boolean } | null): void {
-    const { ctx, s } = this;
+    const { ctx } = this;
     const [uc, ue] = this.col.userTeam === 'home' ? this.col.home : this.col.away;
     const [oc, oe] = this.col.userTeam === 'home' ? this.col.away : this.col.home;
+    {
+      const b = st.ball;
+      const portrait = this.canvas.height > this.canvas.width * 1.05;
+      let tx = b.x, ty = b.y, vis = portrait ? 30 : 44;
+      if (st.net) { tx = (b.x + GOAL_C) / 2; ty = 3; vis *= 0.8; }
+      else if (st.kind === 'penalty' || st.kind === 'freekick') { tx = (b.x + GOAL_C) / 2; ty = b.y * 0.5 + 0.5; vis = Math.max(vis, Math.min(60, Math.hypot(b.x - GOAL_C, b.y) * 1.6 + 12)); }
+      else if (st.kind === 'header') { const ct = st.crossTarget ?? st.user; tx = (b.x + ct.x * 2) / 3; ty = (b.y + ct.y * 2) / 3 - 2; vis *= 1.1; }
+      else { ty = Math.min(b.y - 3, b.y * 0.55 + 1); tx = b.x * 0.8 + GOAL_C * 0.2; }
+      this.follow(tx, ty, vis, st.t < 0.05);
+    }
+    const s = this.s;
     const shake = st.shake * s * 0.4;
     ctx.save();
     if (shake) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
     this.drawStadium();
     this.drawPitch();
+    if (st.net) this.drawNetBulge(st.net);
     // ofsayt çizgisi ipucu (hafif)
     if (st.kind === 'open') {
       const ys = [...st.defs.map((d) => d.y), st.gk.y].sort((a, b) => a - b);
@@ -685,10 +944,14 @@ export class Renderer {
     if (st.kind === 'header') {
       ctx.strokeStyle = '#ffd400';
       ctx.lineWidth = 2;
-      const hx = this.X(st.headerAim.x), hy = this.Y(-0.2);
+      const hx = this.X(st.headerAim.x), hy = this.Y(0) - st.headerAim.z * ZK * s;
       ctx.beginPath(); ctx.moveTo(hx - s * 0.6, hy); ctx.lineTo(hx + s * 0.6, hy); ctx.moveTo(hx, hy - s * 0.6); ctx.lineTo(hx, hy + s * 0.6); ctx.stroke();
     }
-    this.drawBall(st.ball.x, st.ball.y, st.ball.z, st.ball.kind === 'shot' || st.ball.kind === 'header' ? st.trail : undefined);
+    if (st.kickFx) this.drawKickFx(st.kickFx);
+    const bsp = Math.hypot(st.ball.vx, st.ball.vy);
+    this.ballSpin += bsp * 0.016 * (st.ball.owner ? 0.5 : 1);
+    const showTrail = st.ball.kind === 'shot' || st.ball.kind === 'header' || !!st.net;
+    this.drawBall(st.ball.x, st.ball.y, st.ball.z, showTrail ? st.trail : undefined, this.ballSpin, st.ball.kind === 'header' ? 0.7 : Math.max(0, Math.min(1, (bsp - 18) / 10)));
     if (aim && aim.active) this.drawAim(st.ball.x, st.ball.y, aim);
     else if (this.hint && !st.done && !st.ball.kind && st.ball.owner === st.user && st.t < 6) this.drawHint(st);
     if (st.moveTarget) {
@@ -700,6 +963,7 @@ export class Renderer {
     this.drawInvader();
     this.drawWeatherFx();
     ctx.restore();
+    if (st.net && st.goalLabel) this.drawGoalBanner(st.goalLabel, st.net.t);
   }
 
   /** Hayalet parmak: toptan kaleye doğru sürükleme hareketini gösterir. */
@@ -764,6 +1028,7 @@ export class Renderer {
 
   /** Maç akışı sırasında (kontrol dışı) temsili oyun görünümü. */
   drawOverview(phase: number, homeAttacking: boolean): void {
+    this.camOff();
     this.drawStadium();
     this.drawPitch();
     const { ctx, s } = this;
@@ -788,6 +1053,7 @@ export class Renderer {
 
   /** VAR donmuş karesi: hücum/savunma oyuncuları, ofsayt çizgileri, temas noktası büyüteci. */
   drawVar(scene: VarScene, progress: number, attackSide: 'home' | 'away'): void {
+    this.camOff();
     const { ctx, s } = this;
     this.drawPitch();
     ctx.fillStyle = 'rgba(10,20,40,0.45)';
@@ -845,4 +1111,36 @@ function hexA(hex: string, a: number): string {
 function luminance(hex: string): number {
   const n = parseInt(hex.slice(1), 16);
   return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+}
+function shade(hex: string, k: number): string {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+  const n = parseInt(hex.slice(1), 16);
+  const f = (c: number) => Math.round(k >= 0 ? c + (255 - c) * k : c * (1 + k));
+  return `rgb(${f((n >> 16) & 255)},${f((n >> 8) & 255)},${f(n & 255)})`;
+}
+const lighten = (hex: string, k: number) => shade(hex, k);
+const darken = (hex: string, k: number) => shade(hex, -k);
+let grassPat: CanvasPattern | null = null;
+function grassPattern(ctx: CanvasRenderingContext2D): CanvasPattern | null {
+  if (grassPat) return grassPat;
+  const c = document.createElement('canvas');
+  c.width = c.height = 192;
+  const g = c.getContext('2d');
+  if (!g) return null;
+  let seed = 99;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (let i = 0; i < 2600; i++) {
+    const x = rnd() * 192, y = rnd() * 192, l = 2 + rnd() * 4;
+    g.strokeStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.10)' : 'rgba(255,255,255,0.07)';
+    g.lineWidth = 1;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + (rnd() - 0.5) * 1.5, y - l); g.stroke();
+  }
+  for (let i = 0; i < 14; i++) {
+    const x = rnd() * 192, y = rnd() * 192, r = 12 + rnd() * 30;
+    const rg = g.createRadialGradient(x, y, 0, x, y, r);
+    rg.addColorStop(0, rnd() < 0.5 ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,200,0.05)'); rg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = rg; g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  grassPat = ctx.createPattern(c, 'repeat');
+  return grassPat;
 }

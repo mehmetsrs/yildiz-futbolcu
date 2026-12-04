@@ -269,12 +269,14 @@ export class FlowScene {
   time = 0;
 
   draw(r: Renderer, colors: { home: [string, string]; away: [string, string] }): void {
+    // TV kamerası topu takip eder
+    const me = this.userP();
+    r.follow(me ? this.ball.x * 0.75 + me.x * 0.25 : this.ball.x, me ? (this.ball.y - 3) * 0.75 + me.y * 0.25 : this.ball.y - 3, r.canvas.height > r.canvas.width * 1.05 ? 40 : 56);
     r.drawStadium();
     r.drawPitch();
     const ctx = r.ctx;
     const ac = this.attTeam === 'home' ? colors.home : colors.away;
     const dc = this.attTeam === 'home' ? colors.away : colors.home;
-    const me = this.userP();
     // hızlı koşu izleri
     for (const p of [...this.att, ...this.def]) {
       if (p.sprint <= 0) continue;
@@ -302,7 +304,7 @@ export class FlowScene {
     // başlık
     if (this.captionT > 0 && this.caption) {
       const a = Math.min(1, this.captionT * 2);
-      const fs = Math.max(16 * r.dpr, r.s * 2.4);
+      const fs = Math.max(16 * r.dpr, r.baseS * 2.4);
       ctx.save();
       ctx.globalAlpha = a;
       ctx.font = `900 ${fs}px system-ui, sans-serif`;

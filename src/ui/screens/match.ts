@@ -562,15 +562,19 @@ export function matchScreen(): HTMLElement {
       if (charge >= 0) { charge += dt * 0.9; aim = { active: true, x: mouse.x, y: mouse.y, power: Math.min(1, charge), curve: kCurve, chip }; }
       const sub = 3;
       // ağır çekim: açık oyunda ve ortada zaman %60 hızda akar (topa vurunca normale döner)
-      const slow = (stKind === 'open' || stKind === 'header') && s.ball.kind !== 'shot' && s.ball.kind !== 'header' ? 0.6 : 1;
+      const flying = s.ball.kind === 'shot' || s.ball.kind === 'header';
+      // kaleye yaklaşan şut/kafa ve gol anı sinematik ağır çekimde
+      const slow = s.net ? (s.net.t < 1.1 ? 0.35 : 0.8)
+        : flying && !s.done && s.ball.vy < 0 && s.ball.y < 7 ? 0.45
+        : (stKind === 'open' || stKind === 'header') && !flying ? 0.6 : 1;
       if (!paused) for (let i = 0; i < sub; i++) step(s, (dt * slow) / sub);
       r.drawMoment(s, aim);
       if (s.messageT > 0) ticker.textContent = s.message;
       if (s.done) {
+        if (doneT === 0 && s.done.outcome === 'goal' && s.done.scorer === 'user') { r.confetti(lm.userSide); try { navigator.vibrate?.([60, 40, 120]); } catch { /* yok */ } }
         doneT += dt;
-        if (doneT > 1.7) {
+        if (doneT > (s.done.outcome === 'goal' ? 3.2 : 1.7)) {
           const res = s.done;
-          if (res.outcome === 'goal' && res.scorer === 'user') r.confetti(lm.userSide);
           st = null;
           edge.hidden = true;
           lm.applyMoment(stKind, res);

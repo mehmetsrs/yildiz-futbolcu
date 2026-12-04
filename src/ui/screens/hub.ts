@@ -23,6 +23,7 @@ import { SCENARIOS } from '../../engine/worldGen';
 import { ensureMarket, contractLeft, bosmanWindow, negotiate, forceMove, proposeSwap, GOAL_TR, FAC_TR, goalProgress, trainFacMul, medInjuryMul, rankCountries, coefTotal, risingStars, richestClubs } from '../../engine/market';
 import { Rng } from '../../core/rng';
 import { matchScreen } from './match';
+import { arrivalScreen } from './arrival';
 import { seasonEndScreen } from './seasonEnd';
 import { menuScreen } from './menu';
 import { legacyScreen, legendCardView } from './legacy';
@@ -88,7 +89,7 @@ function home(w: World): HTMLElement {
       p.inj ? h('p', { class: 'muted' }, `Sakatsın: ${p.inj.name} — ${p.inj.weeks} hafta.`) : null,
       !intl && (p.susp ?? 0) > 0 ? h('p', null, badge(`🟥 Cezalısın: ${p.susp} maç`, 'red')) : !intl && (p.yc ?? 0) === 3 ? h('p', null, badge('🟨 3 sarı kartın var — bir sarı daha cezalı duruma düşürür', 'gold')) : null,
       h('div', { class: 'row', style: 'justify-content:center;margin-top:10px' },
-        h('button', { class: 'btn primary', onclick: () => show(matchScreen) }, out ? '📺 Maçı İzle' : '⚽ Maça Çık'),
+        h('button', { class: 'btn primary', onclick: () => show(out ? matchScreen : arrivalScreen) }, out ? '📺 Maçı İzle' : '⚽ Maça Çık'),
         h('button', { class: 'btn', onclick: () => { if (pm.kind === 'league') playWeek(w); else simPending(w, pm); afterWeek(); } }, '⏩ Simüle Et')),
       pm.kind !== 'league' && !over ? h('p', { class: 'small muted', style: 'text-align:center' }, 'Bu haftanın lig maçı bu maçtan sonra oynanacak.') : null);
   } else if (over) {

@@ -102,6 +102,11 @@ export interface MomentState {
   timeLimit: number;
   trail: { x: number; y: number; z: number }[];
   shake: number;
+  /** Gol anı: ağa çarpma noktası (ağ esnemesi için) ve golün türü. */
+  net?: { x: number; z: number; t: number } | null;
+  goalLabel?: string;
+  /** Vuruş anı efekti (görsel). */
+  kickFx?: { x: number; y: number; t: number; kind: 'shot' | 'header' | 'bicycle' | 'dive' } | null;
 }
 
 export function skillsOf(p: Player): UserSkills {
@@ -284,6 +289,7 @@ export function userShoot(st: MomentState, inp: ShotInput): boolean {
   b.owner = null;
   b.kind = 'shot';
   b.shooter = st.user;
+  st.kickFx = { x: b.x, y: b.y, t: 0, kind: 'shot' };
   b.vx = Math.cos(ang) * speed;
   b.vy = Math.sin(ang) * speed;
   b.vz = vz;
@@ -424,6 +430,19 @@ function moveToward(e: Ent, tx: number, ty: number, speed: number, dt: number): 
 }
 
 export function step(st: MomentState, dt: number): void {
+  if (st.kickFx) { st.kickFx.t += dt; if (st.kickFx.t > 0.6) st.kickFx = null; }
+  if (st.net) {
+    // top ağlara gömülür, file esner
+    st.net.t += dt;
+    const b = st.ball;
+    st.t += dt; st.messageT -= dt; st.shake = Math.max(0, st.shake - dt * 2);
+    b.x += b.vx * dt; b.y += b.vy * dt; b.z = Math.max(0, b.z + b.vz * dt); b.vz -= 9.8 * dt;
+    if (st.net.t < 0.5) st.trail.push({ x: b.x, y: b.y, z: b.z });
+    if (b.y < -1.55) { b.y = -1.55; b.vy = Math.abs(b.vy) * 0.15; b.vx *= 0.3; }
+    b.vx *= 0.96; b.vy *= 0.96;
+    for (const e of [st.user, st.gk, ...st.defs, ...st.mates]) if (e.poseT && e.poseT > 0) { e.poseT -= dt; if (e.poseT <= 0) e.pose = null; }
+    return;
+  }
   if (st.done && st.ball.kind !== 'shot') { st.t += dt; st.messageT -= dt; return; }
   st.t += dt;
   st.dtk = dt * 60;
@@ -657,12 +676,14 @@ function crossLogic(st: MomentState): void {
       b.kind = 'header'; b.shooter = u; b.t = 0;
       b.vx = Math.cos(ang) * sp; b.vy = Math.sin(ang) * sp; b.vz = (aim.z - b.z) * 0.9 + st.rng.normal(0, 1.8 - tech) + 0.6;
       u.pose = 'bicycle'; u.poseT = 1.0;
+      st.kickFx = { x: b.x, y: b.y, t: 0, kind: 'bicycle' };
       st.sigShot = true; st.stats.shots++; st.trail = []; st.shake = 0.5;
       say(st, 'RÖVAŞATA!');
       return;
     }
     const skill = st.sk.heading / 100;
     u.pose = mode === 'dive' ? 'dive' : 'header'; u.poseT = 0.9;
+    st.kickFx = { x: b.x, y: b.y, t: 0, kind: mode === 'dive' ? 'dive' : 'header' };
     const ang = Math.atan2(0 - b.y, aim.x - b.x) + st.rng.normal(0, (0.04 + (1 - skill) * 0.12) * (kafaSig ? 0.75 : 1) + st.cond.passErr * 0.3);
     st.sigShot = kafaSig;
     st.stats.xg = Math.round((st.stats.xg + shotXg(b.x, b.y, 'headerShot', dd < 1.5 ? 1 : 0)) * 100) / 100;
@@ -745,7 +766,14 @@ function shotLogic(st: MomentState): void {
     }
     if (inX && b.z < GOAL_H) {
       if (userShot) st.stats.onTarget++;
-      b.vx *= 0.15; b.vy = -0.5; b.vz = 0;
+      const spd = Math.hypot(b.vx, b.vy, b.vz);
+      st.goalLabel = b.kind === 'header'
+        ? st.aerial === 'bicycle' ? 'RÖVAŞATA GOLÜ!' : st.aerial === 'dive' ? 'BALIKLAMA KAFA GOLÜ!' : 'KAFA GOLÜ!'
+        : st.kind === 'penalty' ? 'PENALTI GOLÜ!' : st.kind === 'freekick' ? 'FRİKİK GOLÜ!'
+        : spd > 27 ? 'FÜZE GİBİ!' : Math.abs(b.curve) > 4 ? 'FALSOLU GOL!' : b.z > 1.6 ? 'DOKSANA!' : 'GOOOL!';
+      st.net = { x: b.x, z: Math.min(b.z, GOAL_H - 0.1), t: 0 };
+      b.vx *= 0.3; b.vy = -Math.max(4, Math.abs(b.vy) * 0.45); b.vz = Math.min(b.vz, 1);
+      if (userShot) { st.user.pose = 'celebrate'; st.user.poseT = 3.5; }
       finish('goal', userShot ? 'GOOOL! Ağları havalandırdın!' : `GOL! ${b.shooter?.name} attı!`);
       return;
     }

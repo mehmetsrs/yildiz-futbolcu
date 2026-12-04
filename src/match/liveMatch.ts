@@ -302,7 +302,7 @@ export class LiveMatch {
       }
     }
     // arka plan VAR olayı / kartlar
-    if (this.rng.chance(0.0045)) {
+    if (this.rng.chance(0.0012)) {
       const team: Side = this.rng.chance(0.5) ? 'home' : 'away';
       this.runVar(randomIncident(m, team, this.rng, false), null);
     }
@@ -486,8 +486,8 @@ export class LiveMatch {
     let ast = pickAssister(lu, s.id, this.rng, this.user.id);
     let userAssist = false;
     if (side === this.userSide && this.userOn && this.rng.chance(0.18 + this.user.a[A.passing] / 600 + (this.user.sig === 'uzunpas' ? 0.08 : 0) + (this.role === 'serbest' ? 0.05 : 0))) { ast = this.user; userAssist = true; }
-    // VAR kontrolü
-    if (this.rng.chance(0.13)) {
+    // VAR kontrolü (nadir)
+    if (this.rng.chance(0.05)) {
       const inc = randomIncident(m, side, this.rng, true);
       const d = this.runVar(inc, { scorer: s, ast, userAssist });
       if (d && d.outcome === 'goalCancelled') return;
@@ -595,7 +595,7 @@ export class LiveMatch {
       const astId = r.scorer === 'user' ? (r.assist === 'mate' ? r.assistMate ?? null : null) : this.user.id;
       const userAssist = r.scorer === 'mate' && r.assist === 'user';
       const offside = r.offsideMarginCm;
-      if (offside != null || this.rng.chance(0.06)) {
+      if (offside != null || this.rng.chance(0.02)) {
         const inc: VarIncident = offside != null
           ? { kind: 'offside', minute: m, team: side, onField: 'goal', marginCm: offside, scene: offsideScene(offside, this.rng) }
           : { kind: 'gkFoul', minute: m, team: side, onField: 'goal', severity: this.rng.range(0, 0.7), scene: boxScene(this.rng) };
