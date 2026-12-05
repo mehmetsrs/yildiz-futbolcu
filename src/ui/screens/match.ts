@@ -7,7 +7,7 @@ import { app, show, autosave } from '../app';
 import { LiveMatch, TACTIC_TR, ROLE_TR, type LiveEvent, type Tactic, type Role } from '../../match/liveMatch';
 import { CrowdAudio } from '../../match/audio';
 import { SIGS } from '../../engine/identity';
-import { userDribble, setAerial } from '../../match/moment';
+import { userDribble, setAerial, crossEta, solveAim } from '../../match/moment';
 import { createMoment, step, userShoot, userPass, requestReturn, setMoveTarget, setHeaderAim, skillsOf, autoPlay, type MomentKind, type MomentState } from '../../match/moment';
 import { Renderer } from '../../match/render';
 import { stadiumFor } from '../../data/stadiums';
@@ -21,7 +21,7 @@ import { seasonEndScreen } from './seasonEnd';
 
 type Mode = 'flow' | 'moment' | 'var' | 'hold' | 'shootout' | 'ended';
 // gerçek saniye / maç dakikası: 1x ≈ 80 sn'lik maç (+ pozisyonlar), 2x, 4x
-const SPEEDS = [0.9, 0.45, 0.2];
+const SPEEDS = [1.3, 0.6, 0.25];
 
 export function matchScreen(): HTMLElement {
   const w = app.world!;
@@ -35,7 +35,39 @@ export function matchScreen(): HTMLElement {
   // top sana geldiğinde: yanıp sönen ekran kenarı + "dokun ve başla" kartı
   const edge = h('div', { class: 'my-ball-edge', hidden: true });
   const readyCard = h('div', { class: 'ready-card', hidden: true });
-  const pitchWrap = h('div', { class: 'pitch-wrap' }, canvas, edge, flash, overlay, readyCard, ticker);
+  // vuruş noktası seçici: topun neresine vuracağın (alt/orta/üst, sağ/sol = falso)
+  const kick = { lift: 0.1, spin: 0 };
+  const kickDot = h('div', { class: 'kick-dot' });
+  const kickBall = h('div', { class: 'kick-ball' }, kickDot);
+  const kickLbl = h('div', { class: 'kick-lbl' });
+  const kickWrap = h('div', { class: 'kick-wrap', hidden: true }, h('div', { class: 'kick-title' }, 'Topun neresine?'), kickBall, kickLbl);
+  const frozenTag = h('div', { class: 'frozen-tag', hidden: true }, '⏸ Zaman durdu — koş, pas ver ya da topu sürükleyip şut çek');
+  const hdrCard = h('div', { class: 'ready-card hdr-card', hidden: true });
+  const pitchWrap = h('div', { class: 'pitch-wrap' }, canvas, edge, flash, overlay, readyCard, hdrCard, ticker, kickWrap, frozenTag);
+  const renderKick = () => {
+    kickDot.style.left = `${50 + kick.spin * 38}%`;
+    kickDot.style.top = `${50 + kick.lift * 38}%`;
+    const v = kick.lift < -0.4 ? 'Üstten: SERT ve alçak' : kick.lift > 0.75 ? 'En alttan: AŞIRTMA' : kick.lift > 0.3 ? 'Alttan: havalı' : 'Ortadan: düz';
+    const f = Math.abs(kick.spin) > 0.25 ? (kick.spin > 0 ? ' · ↶ sola falso' : ' · ↷ sağa falso') : '';
+    kickLbl.textContent = v + f;
+  };
+  const kickAt = (e: PointerEvent) => {
+    const b = kickBall.getBoundingClientRect();
+    let x = ((e.clientX - b.left) / b.width - 0.5) / 0.38, y = ((e.clientY - b.top) / b.height - 0.5) / 0.38;
+    const L = Math.hypot(x, y);
+    if (L > 1) { x /= L; y /= L; }
+    kick.spin = Math.round(x * 20) / 20; kick.lift = Math.round(y * 20) / 20;
+    chip = kick.lift > 0.78;
+    renderKick();
+  };
+  kickBall.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); kickBall.setPointerCapture(e.pointerId); kickAt(e); });
+  kickBall.addEventListener('pointermove', (e) => { if (kickBall.hasPointerCapture(e.pointerId)) kickAt(e); });
+  renderKick();
+  /** Basılı tut-bırak şutlarda hedef kaleye nişan: falso/vuruş noktası hesaba katılır, top çizgide gider. */
+  const chargeAim = (s: MomentState, power: number) => {
+    if (mouse.y < 3) { const d = solveAim(s, mouse.x, { power, curve: kCurve, chip, lift: kick.lift, spin: kick.spin }); return { x: s.ball.x + d.dirX, y: s.ball.y + d.dirY }; }
+    return { x: mouse.x, y: mouse.y };
+  };
   const score = h('span', { class: 'sb-score' }, '0 - 0');
   const minute = h('span', { class: 'sb-min' }, "0'");
   const crest = (c: typeof home) => h('span', { class: 'crest', style: `background:${c.col[0]};color:${c.col[1]};border-color:${c.col[1]};width:32px;height:32px` }, c.short);
@@ -96,7 +128,7 @@ export function matchScreen(): HTMLElement {
     sceneT += dt;
     // uzun süre sadece pas yapılıyorsa ara sıra bir hücum sahnesi
     if (flow.kind === 'buildup' && sceneT > 7 && mode === 'flow') playScene(Math.random() < 0.55 ? lm.userSide : lm.userSide === 'home' ? 'away' : 'home');
-    flow.update(dt);
+    flow.update(dt * 0.8);
     flow.draw(r, flowCols);
   };
   let homeAtt = true;
@@ -151,6 +183,7 @@ export function matchScreen(): HTMLElement {
   const refreshScore = () => { score.textContent = `${lm.hg} - ${lm.ag}`; minute.textContent = lm.minuteLabel(); };
 
   const flowControls = () => {
+    kickWrap.hidden = true; frozenTag.hidden = true; hdrCard.hidden = true;
     controls.replaceChildren(
       ...['▶ 1x', '⏩ 2x', '⏭ 4x'].map((label, i) => h('button', { class: `btn small ${speed === i ? 'on' : ''}`, onclick: () => { speed = i; flowControls(); } }, label)),
       h('button', { class: 'btn small', onclick: skipToEnd }, '⏩ Sona atla (otomatik)'),
@@ -185,7 +218,8 @@ export function matchScreen(): HTMLElement {
         });
         const release = () => {
           if (charge < 0 || !st) return;
-          userShoot(st, { dirX: mouse.x - st.ball.x, dirY: mouse.y - st.ball.y, power: Math.min(1, Math.max(0.35, charge)), curve: kCurve, chip });
+          const pw = Math.min(1, Math.max(0.35, charge)), ta = chargeAim(st, pw);
+          userShoot(st, { dirX: ta.x - st.ball.x, dirY: ta.y - st.ball.y, power: pw, curve: kCurve, chip, lift: kick.lift, spin: kick.spin });
           charge = -1; kCurve = 0; aim = null;
         };
         b.addEventListener('pointerup', release);
@@ -194,7 +228,7 @@ export function matchScreen(): HTMLElement {
       };
       btns.unshift(shootBtn('⚽ Sol köşeye ŞUT', -1), shootBtn('ŞUT sağ köşeye ⚽', 1));
     }
-    if (stKind !== 'header') btns.push(h('button', { class: `btn small ${chip ? 'on' : ''}`, onclick: () => { chip = !chip; momentControls(); } }, chip ? '⤴ Aşırtma AÇIK' : '⤴ Aşırtma'));
+    if (stKind !== 'header') btns.push(h('button', { class: `btn small ${chip ? 'on' : ''}`, onclick: () => { chip = !chip; kick.lift = chip ? 0.9 : 0.1; renderKick(); momentControls(); } }, chip ? '⤴ Aşırtma AÇIK' : '⤴ Aşırtma'));
     const hints: Record<MomentKind, string> = {
       open: 'ŞUT: basılı tut-bırak. 🌀 Çalım: önündeki savunmacıyı geç (önün boşsa hızlanırsın). Arkadaşına dokun: pas. Boş alana dokun: koş.',
       freekick: 'ŞUT düğmesini basılı tut ve bırak (otomatik falso), ya da topu sürükleyip çizgiyi kavisli çiz.',
@@ -207,6 +241,21 @@ export function matchScreen(): HTMLElement {
   // ---------------------------------------------------------------- olay işleme
   /** Pozisyon başında oyun durur; oyuncu dokununca (veya bir tuşa basınca) devam eder. */
   let paused = false;
+  let hdrFrozen = false, hdrDone = false;
+  const showHdrCard = () => {
+    const s = st!;
+    const eta = crossEta(s);
+    const z = eta ? Math.max(0, eta.z) : 1.8;
+    const cur = s.aerial ?? 'header';
+    const opt = (m: 'header' | 'bicycle' | 'dive', label: string, note: string) => h('button', { class: `btn skill-btn ${cur === m ? 'on' : ''}`, onclick: (e: Event) => { e.stopPropagation(); setAerial(s, m); showHdrCard(); momentControls(); } }, h('b', null, label), h('small', null, note));
+    hdrCard.replaceChildren(
+      h('b', null, '🗣️ VURUŞ ANI'),
+      h('span', null, `Zaman durdu · top ~${z.toFixed(1)} m yükseklikte. Vuruşu seç, sonra kalede hedefe dokun.`),
+      h('div', { class: 'btnrow' }, opt('header', '🗣️ Kafa', 'dengeli'), opt('dive', '🐟 Balıklama', 'alçak, uzun erişim'), opt('bicycle', '🤸 Rövaşata', 'yüksek, sert, zor')),
+      h('button', { class: 'btn primary', onclick: (e: Event) => { e.stopPropagation(); resumeHeader(); } }, '▶ Vur (mevcut hedef)'));
+    hdrCard.hidden = false;
+  };
+  const resumeHeader = () => { hdrFrozen = false; hdrDone = true; hdrCard.hidden = true; if (st) setAerial(st, st.aerial ?? 'header'); };
   const READY_TXT: Record<MomentKind, [string, string]> = {
     open: ['⚽ TOP SENDE!', 'Sarı halkalı oyuncu sensin. Başlamak için ekrana dokun.'],
     freekick: ['🎯 FRİKİK SENDE!', 'Barajın üstünden vur. Başlamak için ekrana dokun.'],
@@ -228,6 +277,8 @@ export function matchScreen(): HTMLElement {
     st = createMoment(kind, lm.momentPos, lm.momentSkills(kind), lm.user.id % 30 + 1, lm.user.ln, cast.mates, cast.defs, cast.gk, (w.rng ^ (lm.minute * 7919) ^ Math.floor(performance.now())) | 0, lm.momentCond);
     stKind = kind;
     chip = false;
+    kick.lift = kind === 'freekick' ? 0.25 : 0.1; kick.spin = kind === 'freekick' ? 0.5 : 0; renderKick();
+    hdrFrozen = false; hdrDone = false; hdrCard.hidden = true;
     doneT = 0;
     mode = 'moment';
     momentControls();
@@ -448,7 +499,7 @@ export function matchScreen(): HTMLElement {
 
   // ---------------------------------------------------------------- girdi
   let drag: null | { mode: 'aim' | 'move' | 'head'; sx: number; sy: number; pts: { x: number; y: number }[]; wx: number; wy: number } = null;
-  let aim: { active: boolean; x: number; y: number; power: number; curve: number; chip: boolean } | null = null;
+  let aim: { active: boolean; x: number; y: number; power: number; curve: number; chip: boolean; lift?: number; spin?: number } | null = null;
   const local = (e: PointerEvent) => { const b = canvas.getBoundingClientRect(); return { cx: e.clientX - b.left, cy: e.clientY - b.top }; };
   const computeAim = () => {
     if (!drag || drag.pts.length < 2 || !st) return;
@@ -464,7 +515,7 @@ export function matchScreen(): HTMLElement {
     }
     const curve = Math.max(-1, Math.min(1, (-dev / (L || 1)) * 2.6));
     const wa = r.toWorld(a.x, a.y), wb = r.toWorld(b.x, b.y);
-    aim = { active: L > 6, x: st.ball.x + (wb.x - wa.x), y: st.ball.y + (wb.y - wa.y), power, curve, chip };
+    aim = { active: L > 6, x: st.ball.x + (wb.x - wa.x), y: st.ball.y + (wb.y - wa.y), power, curve, chip, lift: kick.lift, spin: kick.spin };
   };
   canvas.addEventListener('pointerdown', (e) => {
     if (paused) { setPaused(false); return; }
@@ -473,6 +524,7 @@ export function matchScreen(): HTMLElement {
     const { cx, cy } = local(e);
     const wp = r.toWorld(cx, cy);
     if (stKind === 'header') {
+      if (hdrFrozen) { if (wp.y < 4) { setHeaderAim(st, wp.x, wp.y < -0.6 ? 2 : 0.6); resumeHeader(); } return; }
       if (wp.y < 2.5) { setHeaderAim(st, wp.x, wp.y < -0.6 ? 2 : 0.6); drag = { mode: 'head', sx: cx, sy: cy, pts: [], wx: wp.x, wy: wp.y }; }
       else { setMoveTarget(st, wp.x, wp.y); drag = { mode: 'move', sx: cx, sy: cy, pts: [], wx: wp.x, wy: wp.y }; }
       return;
@@ -496,7 +548,7 @@ export function matchScreen(): HTMLElement {
     else if (drag.mode === 'head') { const wp = r.toWorld(cx, cy); setHeaderAim(st, wp.x, wp.y < -0.6 ? 2 : 0.6); }
   });
   const up = () => {
-    if (drag?.mode === 'aim' && st && aim && aim.active) userShoot(st, { dirX: aim.x - st.ball.x, dirY: aim.y - st.ball.y, power: aim.power, curve: aim.curve, chip: aim.chip });
+    if (drag?.mode === 'aim' && st && aim && aim.active) userShoot(st, { dirX: aim.x - st.ball.x, dirY: aim.y - st.ball.y, power: aim.power, curve: aim.curve, chip: aim.chip, lift: aim.lift, spin: aim.spin });
     drag = null; aim = null;
   };
   canvas.addEventListener('pointerup', up);
@@ -514,7 +566,9 @@ export function matchScreen(): HTMLElement {
     if (paused && down) { setPaused(false); return; }
     if (!controlling() || !st) return;
     if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
-    if (down && k === 'c') { chip = !chip; momentControls(); }
+    if (down && k === 'c') { chip = !chip; kick.lift = chip ? 0.9 : 0.1; renderKick(); momentControls(); }
+    if (down && k === 'z') { kick.lift = Math.max(-1, kick.lift - 0.25); chip = kick.lift > 0.78; renderKick(); }
+    if (down && k === 'x') { kick.lift = Math.min(1, kick.lift + 0.25); chip = kick.lift > 0.78; renderKick(); }
     if (down && k === 'q') kCurve = Math.max(-1, kCurve - 0.35);
     if (down && k === 'e') kCurve = Math.min(1, kCurve + 0.35);
     if (down && k === 'r') requestReturn(st);
@@ -523,7 +577,8 @@ export function matchScreen(): HTMLElement {
     if (k === ' ') {
       if (down && charge < 0) charge = 0;
       if (!down && charge >= 0) {
-        userShoot(st, { dirX: mouse.x - st.ball.x, dirY: mouse.y - st.ball.y, power: Math.min(1, charge), curve: kCurve, chip });
+        const pw = Math.min(1, charge), ta = chargeAim(st, pw);
+        userShoot(st, { dirX: ta.x - st.ball.x, dirY: ta.y - st.ball.y, power: pw, curve: kCurve, chip, lift: kick.lift, spin: kick.spin });
         charge = -1; kCurve = 0; aim = null;
       }
     }
@@ -559,7 +614,7 @@ export function matchScreen(): HTMLElement {
       const s = st;
       s.keyVel.x = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
       s.keyVel.y = (keys.has('s') || keys.has('arrowdown') ? 1 : 0) - (keys.has('w') || keys.has('arrowup') ? 1 : 0);
-      if (charge >= 0) { charge += dt * 0.9; aim = { active: true, x: mouse.x, y: mouse.y, power: Math.min(1, charge), curve: kCurve, chip }; }
+      if (charge >= 0) { charge += dt * 0.9; const pw = Math.min(1, Math.max(0.35, charge)), ta = chargeAim(s, pw); aim = { active: true, x: ta.x, y: ta.y, power: pw, curve: kCurve, chip, lift: kick.lift, spin: kick.spin }; }
       const sub = 3;
       // ağır çekim: açık oyunda ve ortada zaman %60 hızda akar (topa vurunca normale döner)
       const flying = s.ball.kind === 'shot' || s.ball.kind === 'header';
@@ -567,7 +622,16 @@ export function matchScreen(): HTMLElement {
       const slow = s.net ? (s.net.t < 1.1 ? 0.35 : 0.8)
         : flying && !s.done && s.ball.vy < 0 && s.ball.y < 7 ? 0.45
         : (stKind === 'open' || stKind === 'header') && !flying ? 0.6 : 1;
-      if (!paused) for (let i = 0; i < sub; i++) step(s, (dt * slow) / sub);
+      // NSS gibi: top sendeyken (hareket etmiyorsan) zaman tamamen durur
+      const hold = !s.done && !s.ball.kind && (s.ball.owner === s.user || stKind === 'freekick' || stKind === 'penalty') && !s.moveTarget && !s.keyVel.x && !s.keyVel.y;
+      if (stKind === 'header' && !hdrDone && !hdrFrozen && !paused) { const eta = crossEta(s); if (eta && eta.t < 0.95) { hdrFrozen = true; showHdrCard(); } }
+      const frozen = hold || hdrFrozen;
+      const showFrozen = hold && stKind === 'open' && !paused;
+      if (frozenTag.hidden === showFrozen) frozenTag.hidden = !showFrozen;
+      const showKick = !paused && !s.done && stKind !== 'header' && (s.ball.owner === s.user || (stKind !== 'open' && !s.ball.kind));
+      if (kickWrap.hidden === showKick) kickWrap.hidden = !showKick;
+      if (!paused && !frozen) for (let i = 0; i < sub; i++) step(s, (dt * slow) / sub);
+      else if (frozen) { r.update(0); }
       r.drawMoment(s, aim);
       if (s.messageT > 0) ticker.textContent = s.message;
       if (s.done) {
@@ -589,7 +653,7 @@ export function matchScreen(): HTMLElement {
         if (soAi && !soShot) { soAiT -= dt; if (soAiT <= 0) aiShoot(); }
         if (!soAi) {
           s.keyVel.x = 0; s.keyVel.y = 0;
-          if (charge >= 0) { charge += dt * 0.9; aim = { active: true, x: mouse.x, y: mouse.y, power: Math.min(1, charge), curve: kCurve, chip }; }
+          if (charge >= 0) { charge += dt * 0.9; const pw = Math.min(1, Math.max(0.35, charge)), ta = chargeAim(s, pw); aim = { active: true, x: ta.x, y: ta.y, power: pw, curve: kCurve, chip, lift: kick.lift, spin: kick.spin }; }
         }
         for (let i = 0; i < 3; i++) step(s, dt / 3);
         r.drawMoment(s, soAi ? null : aim);

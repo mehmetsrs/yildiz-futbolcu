@@ -89,7 +89,7 @@ function home(w: World): HTMLElement {
       p.inj ? h('p', { class: 'muted' }, `Sakatsın: ${p.inj.name} — ${p.inj.weeks} hafta.`) : null,
       !intl && (p.susp ?? 0) > 0 ? h('p', null, badge(`🟥 Cezalısın: ${p.susp} maç`, 'red')) : !intl && (p.yc ?? 0) === 3 ? h('p', null, badge('🟨 3 sarı kartın var — bir sarı daha cezalı duruma düşürür', 'gold')) : null,
       h('div', { class: 'row', style: 'justify-content:center;margin-top:10px' },
-        h('button', { class: 'btn primary', onclick: () => show(out ? matchScreen : arrivalScreen) }, out ? '📺 Maçı İzle' : '⚽ Maça Çık'),
+        h('button', { class: 'btn primary', onclick: () => show(!out && bigMatch(w) ? arrivalScreen : matchScreen) }, out ? '📺 Maçı İzle' : '⚽ Maça Çık'),
         h('button', { class: 'btn', onclick: () => { if (pm.kind === 'league') playWeek(w); else simPending(w, pm); afterWeek(); } }, '⏩ Simüle Et')),
       pm.kind !== 'league' && !over ? h('p', { class: 'small muted', style: 'text-align:center' }, 'Bu haftanın lig maçı bu maçtan sonra oynanacak.') : null);
   } else if (over) {
@@ -700,4 +700,16 @@ function importBox(w: World): HTMLElement {
         out.replaceChildren(h('p', null, `✅ ${r.updated} güncellendi · ${r.added} eklendi · ${r.moved} transfer · ${r.renamed} kulüp adı`), r.errors.length ? h('ul', { class: 'news' }, r.errors.slice(0, 12).map((e) => h('li', { class: 'bad' }, e))) : '');
         if (r.updated + r.added + r.renamed) { autosave(); toast('Kadro güncellemesi uygulandı.', 'good'); }
       } }, 'Uygula')), out);
+}
+
+/** Stada geliş sahnesi yalnızca önemli maçlarda: kupa, milli maç, jübile ya da ligde o anki ilk 3 takımdan biriyle. */
+function bigMatch(w: World): boolean {
+  const pm = pendingMatch(w);
+  if (!pm) return false;
+  if (pm.kind !== 'league') return true;
+  const lid = w.clubs[pm.homeId]?.league;
+  const ls = lid ? w.ls[lid] : null;
+  if (!ls) return false;
+  const top = standings(ls).slice(0, 3).map((r) => r.club);
+  return top.includes(pm.homeId) || top.includes(pm.awayId);
 }

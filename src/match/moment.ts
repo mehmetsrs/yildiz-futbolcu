@@ -249,7 +249,53 @@ export function shotXg(x: number, y: number, kind: MomentKind | 'headerShot', pr
 }
 
 // ------------------------------------------------------------------ AKSİYONLAR
-export interface ShotInput { dirX: number; dirY: number; power: number; curve: number; chip: boolean }
+/** lift: topa vuruş noktası dikey (−1 üst = alçak & sert, +1 alt = havalı); spin: yatay (−1 sol, +1 sağ) → falso. */
+export interface ShotInput { dirX: number; dirY: number; power: number; curve: number; chip: boolean; lift?: number; spin?: number }
+
+/** Vuruş noktası ve güçten deterministik atış parametreleri (önizleme ve gerçek şut ortak). */
+function contactParams(st: MomentState, inp: ShotInput, pw: number) {
+  const lift = clamp(inp.lift ?? (inp.chip ? 0.9 : 0), -1, 1);
+  const spin = clamp(inp.spin ?? 0, -1, 1);
+  const chip = inp.chip || lift > 0.78;
+  // üstten vuruş: hızlı ve yere yakın; alttan: yavaş ve yüksek
+  const speedMul = chip ? 0.55 : 1 + (-lift) * 0.08 - Math.max(0, lift) * 0.12;
+  let vz = chip ? 6 + pw * 2.8 : Math.max(0.2, 1.1 + pw * (3.4 + lift * 3.2) + lift * 1.2);
+  if (st.kind === 'penalty') vz = clamp(vz * 0.55, 0.2, 4.2);
+  // sağdan vurulan top sola döner (gerçek fizik)
+  const curve = clamp(inp.curve - spin * 0.95, -1, 1);
+  return { lift, spin, chip, speedMul, vz, curve };
+}
+
+/** Şut yörüngesi önizlemesi (rastgelelik yok): ekranda topun izleyeceği yol. */
+export function predictShot(st: MomentState, inp: ShotInput): { x: number; y: number; z: number }[] {
+  const b = st.ball, sk = st.sk;
+  const pw = clamp(inp.power, 0.12, 1);
+  const cp = contactParams(st, inp, pw);
+  const ang = Math.atan2(inp.dirY, inp.dirX);
+  let speed = (13 + pw * 21) * (0.78 + sk.shooting / 450) * (sk.sig === 'roket' && pw > 0.75 ? 1.08 : 1) * cp.speedMul;
+  let vz = cp.vz;
+  if (st.kind === 'freekick' && !cp.chip) vz = 5.6 + pw * 2.6;
+  if (!isFinite(speed)) speed = 20;
+  let x = b.x, y = b.y, z = Math.max(0.1, b.z), vx = Math.cos(ang) * speed, vy = Math.sin(ang) * speed;
+  const curve = cp.curve * (3 + sk.technique / 100 * 9) * (sk.sig === 'plase' ? 1.2 : 1);
+  const pts: { x: number; y: number; z: number }[] = [{ x, y, z }];
+  const dt = 1 / 60;
+  const fr = st.cond.friction;
+  for (let t = 0; t < 2.6; t += dt) {
+    const sp = Math.hypot(vx, vy);
+    if (curve && sp > 1) { const nx = -vy / sp, ny = vx / sp; const k = curve * Math.exp(-t * 1.1) * dt; vx += nx * k; vy += ny * k; }
+    if (z > 0.4) { vx += st.cond.wind.x * dt; vy += st.cond.wind.y * dt; }
+    x += vx * dt; y += vy * dt; z += vz * dt;
+    const dip = st.kind === 'freekick' && !cp.chip && t > 0.32 ? (1 + sk.technique / 100 * 1.1) * (sk.sig === 'frikik' ? 1.25 : 1) : 1;
+    vz -= 9.81 * dip * dt;
+    if (z <= 0) { z = 0; if (vz < -2) { vz = -vz * 0.45; vx *= 1 - 0.03 * fr; vy *= 1 - 0.03 * fr; } else vz = 0; }
+    const drag = z > 0 ? 0.997 : 1 - 0.007 * fr;
+    vx *= drag; vy *= drag;
+    pts.push({ x, y, z });
+    if (y < -1.5 || x < -3 || x > 71) break;
+  }
+  return pts;
+}
 
 /** Kullanıcı şutu: yön (dünya koordinatı), güç 0–1, falso −1..1, aşırtma. */
 export function userShoot(st: MomentState, inp: ShotInput): boolean {
@@ -278,14 +324,14 @@ export function userShoot(st: MomentState, inp: ShotInput): boolean {
   const flow = sk.flow ?? 0;
   const flowMul = flow >= 50 ? 0.82 : flow <= -40 ? 1.25 - (sk.composure - 50) / 400 : 1;
   const sd = ((0.012 + (1 - skill * formMul) * 0.085 + pressure * 0.03 + fatigue * 0.03) * (0.6 + inp.power * 0.6) * (st.kind === 'penalty' ? 0.7 : 1) + st.cond.passErr * 0.4) * sigMul * flowMul;
-  const ang = Math.atan2(inp.dirY, inp.dirX) + st.rng.normal(0, sd);
+  const ang = Math.atan2(inp.dirY, inp.dirX) + st.rng.normal(0, sd * 0.38);
   const pw = clamp(inp.power, 0.12, 1);
-  let speed = (13 + pw * 21) * (0.78 + sk.shooting / 450) * (sig === 'roket' && pw > 0.75 ? 1.08 : 1);
+  const cp = contactParams(st, inp, pw);
+  let speed = (13 + pw * 21) * (0.78 + sk.shooting / 450) * (sig === 'roket' && pw > 0.75 ? 1.08 : 1) * cp.speedMul;
   st.stats.xg = Math.round((st.stats.xg + shotXg(b.x, b.y, st.spilled ? 'open' : st.kind, pressure)) * 100) / 100;
-  let vz = 1.2 + pw * 4.6 + st.rng.normal(0, 0.7 + (1 - skill) * 1.2) * pw;
-  if (inp.chip) { speed *= 0.55; vz = 6 + pw * 2.8; }
-  if (st.kind === 'penalty') vz = clamp(vz * 0.55, 0.2, 4.2);
-  if (st.kind === 'freekick' && !inp.chip) vz = 5.6 + pw * 2.6 + st.rng.normal(0, 0.5 + (1 - skill));
+  let vz = cp.vz + st.rng.normal(0, 0.7 + (1 - skill) * 1.2) * pw * 0.35 * (st.kind === 'penalty' ? 0.55 : 1);
+  if (st.kind === 'penalty') vz = clamp(vz, 0.2, 4.2);
+  if (st.kind === 'freekick' && !cp.chip) vz = 5.6 + pw * 2.6 + st.rng.normal(0, 0.5 + (1 - skill)) * 0.35;
   b.owner = null;
   b.kind = 'shot';
   b.shooter = st.user;
@@ -293,12 +339,12 @@ export function userShoot(st: MomentState, inp: ShotInput): boolean {
   b.vx = Math.cos(ang) * speed;
   b.vy = Math.sin(ang) * speed;
   b.vz = vz;
-  b.curve = clamp(inp.curve, -1, 1) * (3 + sk.technique / 100 * 9) * (sig === 'plase' ? 1.2 : 1);
+  b.curve = cp.curve * (3 + sk.technique / 100 * 9) * (sig === 'plase' ? 1.2 : 1);
   b.t = 0;
   st.stats.shots++;
   st.trail = [];
   st.lastPasser = st.lastPasser === 'user' ? null : st.lastPasser;
-  if (st.kind === 'penalty') st.gk.vx = st.keeperDive * (3.8 + st.gkSkill / 60);
+  if (st.kind === 'penalty') { st.gk.vx = st.keeperDive * (3.8 + st.gkSkill / 60); if (st.keeperDive) { st.gk.pose = 'dive'; st.gk.poseT = 1.1; st.gk.face = st.keeperDive < 0 ? Math.PI : 0; } }
   return true;
 }
 
@@ -393,7 +439,28 @@ export function userDribble(st: MomentState): boolean {
 }
 
 /** Orta gelirken vuruş tipi seç (rövaşata / balıklama / kafa). */
-export function setAerial(st: MomentState, mode: 'header' | 'bicycle' | 'dive'): void { st.aerial = mode; }
+export function setAerial(st: MomentState, mode: 'header' | 'bicycle' | 'dive'): void {
+  st.aerial = mode;
+  // topun bu vuruşa uygun yükseklikte olacağı noktayı bul: oyuncu oraya koşar
+  const b = st.ball;
+  if (b.kind !== 'cross') return;
+  const zt = mode === 'dive' ? 0.7 : mode === 'bicycle' ? 2.45 : 1.75;
+  const A = 4.905, disc = b.vz * b.vz + 4 * A * (b.z - zt);
+  if (disc < 0) return;
+  const t = (b.vz + Math.sqrt(disc)) / (2 * A);
+  if (t < 0.05) return;
+  const x = clamp(b.x + b.vx * t, 1, 67), y = clamp(b.y + b.vy * t, 0.5, 30);
+  st.crossTarget = { x, y };
+  st.moveTarget = { x, y: y + 0.25 };
+}
+/** Orta: topun (x,y) noktasına varmasına kalan süre ve o andaki yükseklik. */
+export function crossEta(st: MomentState): { t: number; z: number } | null {
+  const b = st.ball, ct = st.crossTarget;
+  if (b.kind !== 'cross' || !ct) return null;
+  const sp = Math.hypot(b.vx, b.vy) || 1;
+  const t = Math.hypot(ct.x - b.x, ct.y - b.y) / sp;
+  return { t, z: b.z + b.vz * t - 4.905 * t * t };
+}
 
 export function requestReturn(st: MomentState): void {
   if (st.ball.owner && st.ball.owner !== st.user && st.ball.owner.side === 'att') { st.returnRequested = true; say(st, 'Pas iste!'); }
@@ -751,6 +818,7 @@ function shotLogic(st: MomentState): void {
         return;
       }
       b.vx *= -0.25; b.vy = Math.abs(b.vy) * 0.3; b.vz = 1.5;
+      if (Math.abs(b.x - gk.x) > 0.6 || b.z > 1.6) { gk.pose = 'dive'; gk.poseT = 0.9; gk.face = b.x < gk.x ? Math.PI : 0; }
       finish('saved', `${gk.name} gole izin vermiyor! Harika kurtarış.`);
       return;
     }
@@ -832,4 +900,16 @@ export function autoPlay(st: MomentState, maxT = 12): MomentResult {
   let guard = 0;
   while (!st.done && guard++ < 600) step(st, dt);
   return st.done ?? { outcome: 'timeout', scorer: null, assist: null, desc: 'Zaman doldu', ...st.stats };
+}
+
+/** Hedef noktaya (kale çizgisinde x, yükseklik z) gidecek yönü bulur: falso ve vuruş noktası hesaba katılır. */
+export function solveAim(st: MomentState, tx: number, inp: Omit<ShotInput, 'dirX' | 'dirY'>): { dirX: number; dirY: number } {
+  let ax = tx;
+  for (let i = 0; i < 6; i++) {
+    const pts = predictShot(st, { ...inp, dirX: ax - st.ball.x, dirY: -0.2 - st.ball.y });
+    let hit = pts[pts.length - 1];
+    for (let j = 1; j < pts.length; j++) if (pts[j].y <= 0) { const a = pts[j - 1], b = pts[j]; const f = a.y / (a.y - b.y || 1); hit = { x: a.x + (b.x - a.x) * f, y: 0, z: a.z }; break; }
+    ax += (tx - hit.x) * 0.9;
+  }
+  return { dirX: ax - st.ball.x, dirY: -0.2 - st.ball.y };
 }

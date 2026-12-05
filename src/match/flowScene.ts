@@ -272,8 +272,7 @@ export class FlowScene {
     // TV kamerası topu takip eder
     const me = this.userP();
     r.follow(me ? this.ball.x * 0.75 + me.x * 0.25 : this.ball.x, me ? (this.ball.y - 3) * 0.75 + me.y * 0.25 : this.ball.y - 3, r.canvas.height > r.canvas.width * 1.05 ? 40 : 56);
-    r.drawStadium();
-    r.drawPitch();
+    r.drawWorld();
     const ctx = r.ctx;
     const ac = this.attTeam === 'home' ? colors.home : colors.away;
     const dc = this.attTeam === 'home' ? colors.away : colors.home;
@@ -286,13 +285,14 @@ export class FlowScene {
       for (let i = -1; i <= 1; i++) {
         const ox = (-p.vy / sp) * i * 0.5, oy = (p.vx / sp) * i * 0.5;
         ctx.beginPath();
-        ctx.moveTo(r.X(p.x - (p.vx / sp) * 1.4 + ox), r.Y(p.y - (p.vy / sp) * 1.4 + oy));
-        ctx.lineTo(r.X(p.x - (p.vx / sp) * 3.2 + ox), r.Y(p.y - (p.vy / sp) * 3.2 + oy));
+        const a = r.P(p.x - (p.vx / sp) * 1.4 + ox, p.y - (p.vy / sp) * 1.4 + oy, 0.3), b = r.P(p.x - (p.vx / sp) * 3.2 + ox, p.y - (p.vy / sp) * 3.2 + oy, 0.3);
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
         ctx.stroke();
       }
     }
     const ordered = [...this.def, ...this.att].sort((a, b) => a.y - b.y);
-    r.drawPlayer(this.dgk, '#f2c230', '#5a4a10');
+    r.drawPlayer(this.dgk, '#b8f03c', '#1d2a10');
     for (const p of ordered) {
       const isAtt = p.side === 'att';
       r.drawPlayer(p, isAtt ? ac[0] : dc[0], isAtt ? ac[1] : dc[1], p === me, p === me ? 'SEN' : undefined);

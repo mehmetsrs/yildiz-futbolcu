@@ -1,4 +1,4 @@
-import { GOAL_L, GOAL_R, GOAL_C, GOAL_H, type MomentState, type Ent } from './moment';
+import { GOAL_L, GOAL_R, GOAL_C, GOAL_H, predictShot, type MomentState, type Ent } from './moment';
 import type { VarScene } from '../engine/var';
 import type { Atmosphere } from '../engine/atmosphere';
 import type { StadiumProfile } from '../data/stadiums';
@@ -12,6 +12,8 @@ const VX0 = -9, VX1 = 77, VY0 = -10;
 const VW = VX1 - VX0;
 let VY1 = 44; // ekran oranına göre uzar (dikey telefonda daha derin saha)
 let VH = VY1 - VY0;
+/** Kaleci forması: fosforlu yeşil + koyu şort. */
+const GK_KIT: [string, string] = ['#b8f03c', '#1d2a10'];
 /** Yükseklik (z, metre) → ekranda yukarı kayma çarpanı (3/4 kamera). */
 const ZK = 1.05;
 
@@ -73,12 +75,149 @@ export class Renderer {
     const W = this.canvas.width, H = this.canvas.height;
     VY1 = Math.max(44, Math.min(82, VY0 + (H / W) * VW));
     VH = VY1 - VY0;
-    if (this.builtFor !== VY1) { this.fans = []; this.seats = []; this.buildCrowd(); this.builtFor = VY1; }
+    if (this.builtFor !== VY1) { this.fans = []; this.seats = []; this.buildCrowd(); this.builtFor = VY1; this.fans3 = null; this.ground = null; }
     this.s = Math.min(W / VW, H / VH);
     this.ox = (W - VW * this.s) / 2;
     this.oy = (H - VH * this.s) / 2;
     this.baseS = this.s; this.baseOx = this.ox; this.baseOy = this.oy;
     if (this.camOn) this.applyCam();
+  }
+
+  // --- 3B PERSPEKTİF KAMERA (oyuncunun arkasından, yukarıdan kaleye bakar)
+  persp = true;
+  want3d = true;
+  private c3 = { x: 34, y: 20, h: 15, back: 15, f: 900, cos: 0.7, sin: 0.7, tx: 34, ty: 20, tf: 900, cy: 0.5 };
+  private ground: HTMLCanvasElement | null = null;
+  private groundKey = '';
+  private static GX0 = -14; private static GY0 = -14; private static GR = 14;
+  /** Dünya (x, y, z metre) → ekran (px) ve o derinlikte metre başına piksel (k). */
+  P(x: number, y: number, z = 0): { x: number; y: number; k: number } {
+    if (!this.persp) return { x: this.X(x), y: this.Y(y) - z * ZK * this.s, k: this.s };
+    const c = this.c3;
+    const camY = c.y + c.back;
+    const Yd = camY - y, Zd = c.h - z;
+    const depth = Math.max(0.6, Yd * c.cos + Zd * c.sin);
+    const up = Zd * c.cos - Yd * c.sin;
+    const W = this.canvas.width, H = this.canvas.height;
+    const k = c.f / depth;
+    return { x: W / 2 + (x - c.x) * k, y: H * this.c3.cy + up * k, k };
+  }
+  private groundToWorld(sx: number, sy: number): { x: number; y: number } {
+    const c = this.c3;
+    const W = this.canvas.width, H = this.canvas.height;
+    const kk = (sy - H * this.c3.cy) / c.f;
+    const den = c.sin + kk * c.cos;
+    const Yd = den > 0.02 ? (c.h * (c.cos - kk * c.sin)) / den : 400;
+    const depth = Yd * c.cos + c.h * c.sin;
+    return { x: c.x + ((sx - W / 2) * depth) / c.f, y: c.y + c.back - Yd };
+  }
+  private standZ(x: number, y: number): number {
+    return Math.max(0, (-2.9 - y) * 0.8, (-2.7 - x) * 0.8, (x - 70.7) * 0.8);
+  }
+  private buildGround(): void {
+    const key = `${VY1}|${this.cond?.pitch}|${this.col.stadium.track}`;
+    if (this.ground && key === this.groundKey) return;
+    this.groundKey = key;
+    const R = Renderer.GR, GX0 = Renderer.GX0, GY0 = Renderer.GY0;
+    const gw = Math.round((82 - GX0) * R), gh = Math.round((VY1 + 8 - GY0) * R);
+    const c = this.ground ?? document.createElement('canvas');
+    c.width = gw; c.height = gh;
+    const g = c.getContext('2d')!;
+    const save = { ctx: this.ctx, s: this.s, ox: this.ox, oy: this.oy, persp: this.persp };
+    this.ctx = g; this.s = R; this.ox = (VX0 - GX0) * R; this.oy = (VY0 - GY0) * R; this.persp = false;
+    g.fillStyle = '#2b7a33'; g.fillRect(0, 0, gw, gh);
+    if (this.col.stadium.track) { g.fillStyle = '#b5553c'; g.fillRect(this.X(-5.6), this.Y(-5.8), 79.2 * R, (VY1 + 6) * R); }
+    this.skipGoal = true;
+    this.drawPitch();
+    this.skipGoal = false;
+    Object.assign(this, save);
+    this.ground = c;
+  }
+  private skipGoal = false;
+  /** Zemin: üstten çizilmiş sahayı satır satır perspektife sarar (mode-7). */
+  private drawGround3d(): void {
+    this.buildGround();
+    const { ctx } = this;
+    const c = this.c3, gnd = this.ground!;
+    const W = this.canvas.width, H = this.canvas.height;
+    const R = Renderer.GR, GX0 = Renderer.GX0, GY0 = Renderer.GY0;
+    const st = this.col.stadium;
+    // gökyüzü / çatı
+    const night = this.cond?.kickoff === 'gece';
+    const sky = ctx.createLinearGradient(0, 0, 0, H * 0.4);
+    sky.addColorStop(0, night ? '#05070f' : '#7fb4e6'); sky.addColorStop(1, night ? '#141a2e' : '#cfe3f5');
+    ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+    const step = Math.max(1, Math.round(this.dpr));
+    const hor = H * this.c3.cy - c.f * (c.sin / c.cos);
+    ctx.imageSmoothingEnabled = true;
+    for (let sy = Math.max(0, Math.floor(hor) + 1); sy < H; sy += step) {
+      const kk = (sy - H * this.c3.cy) / c.f;
+      const den = c.sin + kk * c.cos;
+      if (den <= 0.01) continue;
+      const Yd = (c.h * (c.cos - kk * c.sin)) / den;
+      if (Yd < 0.3) continue;
+      const depth = Yd * c.cos + c.h * c.sin;
+      const wy = c.y + c.back - Yd;
+      const row = (wy - GY0) * R;
+      if (row < 0 || row >= gnd.height - 1) continue;
+      const x0 = c.x - (W / 2) * depth / c.f, x1 = c.x + (W / 2) * depth / c.f;
+      ctx.drawImage(gnd, (x0 - GX0) * R, row, (x1 - x0) * R, 1, 0, sy, W, step + 0.6);
+    }
+    // tribünler: basamaklı beton + koltuk rengi (arka ve yanlar)
+    const quad = (pts: { x: number; y: number }[], col: string) => { ctx.fillStyle = col; ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); ctx.fill(); };
+    const seat = st.seats[0] ?? '#444';
+    const topZ = this.standZ(34, VY0) + 1.5;
+    quad([this.P(VX0, -2.9, 0), this.P(VX1, -2.9, 0), this.P(VX1, VY0, topZ), this.P(VX0, VY0, topZ)], darken(seat, 0.35));
+    for (const side of [-1, 1]) {
+      const xe = side < 0 ? -2.7 : 70.7, xo = side < 0 ? VX0 : VX1;
+      quad([this.P(xe, -2.9, 0), this.P(xe, VY1 + 30, 0), this.P(xo, VY1 + 30, this.standZ(xo, 10) + 1.5), this.P(xo, -2.9, this.standZ(xo, 10) + 1.5)], darken(seat, 0.42));
+    }
+    // seyirciler (uzaktan yakına)
+    const fans = this.fans3 ?? (this.fans3 = [...this.fans].sort((a, b) => (a.y - b.y) || Math.abs(34 - b.x) - Math.abs(34 - a.x)));
+    for (const f of fans) {
+      const z = this.standZ(f.x, f.y);
+      const cheering = !f.away === (this.cheerTeam === 'home');
+      const amp = (cheering ? this.excite : this.excite * 0.35) * 0.45;
+      const wave = Math.sin(this.time * 9 + f.ph);
+      const p = this.P(f.x, f.y, z + Math.max(0, wave) * amp);
+      if (p.x < -10 || p.x > W + 10 || p.y < -10 || p.y > H + 10) continue;
+      const r = Math.max(0.8, p.k * 0.3);
+      ctx.fillStyle = f.c;
+      ctx.fillRect(p.x - r, p.y - r * 2.4, r * 2, r * 2.2);
+      if (r > 1.6) {
+        const kq = (f.ph * 1000) | 0;
+        ctx.fillStyle = FAN_SKINS[kq % FAN_SKINS.length];
+        ctx.beginPath(); ctx.arc(p.x, p.y - r * 2.9, r * 0.6, 0, 7); ctx.fill();
+        if (amp > 0.12 && wave > -0.3) {
+          ctx.strokeStyle = f.c; ctx.lineWidth = Math.max(1, r * 0.45);
+          ctx.beginPath(); ctx.moveTo(p.x - r * 0.8, p.y - r * 2.2); ctx.lineTo(p.x - r * 1.2, p.y - r * 3.6); ctx.moveTo(p.x + r * 0.8, p.y - r * 2.2); ctx.lineTo(p.x + r * 1.2, p.y - r * 3.6); ctx.stroke();
+        }
+      }
+    }
+    // reklam panoları (dikey)
+    const ads = ['YILDIZ FUTBOLCU', 'TRİBÜN POSTASI', 'ANADOLU ENERJİ', 'BOĞAZ BANK'];
+    for (let i = 0; i < 6; i++) {
+      const xa = -2.4 + i * 12.13, xb = xa + 12.13;
+      const a = this.P(xa, -2.5, 0), b = this.P(xb, -2.5, 0), bt = this.P(xb, -2.5, 0.95), at = this.P(xa, -2.5, 0.95);
+      quad([a, b, bt, at], i % 2 ? '#0d3b6e' : '#f2f2f2');
+      const m = this.P((xa + xb) / 2, -2.5, 0.47);
+      ctx.fillStyle = i % 2 ? '#ffd400' : '#c8102e';
+      ctx.font = `900 ${Math.max(6, m.k * 0.62)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(ads[(i + Math.floor(this.time / 6)) % 4], m.x, m.y);
+    }
+    for (const side of [-1, 1]) {
+      const xs = side < 0 ? -2.3 : 70.3;
+      for (let y = -2.5; y < VY1 + 20; y += 10) {
+        quad([this.P(xs, y, 0), this.P(xs, y + 10, 0), this.P(xs, y + 10, 0.95), this.P(xs, y, 0.95)], ((y + 2.5) / 10) % 2 ? '#0d3b6e' : '#e9e9e9');
+      }
+    }
+  }
+  private fans3: Fan[] | null = null;
+  /** Saha + tribün (2B ya da 3B). */
+  drawWorld(): void {
+    if (this.persp) { this.drawGround3d(); this.drawGoal3d(); }
+    else { this.drawStadium(); this.drawPitch(); }
   }
 
   // --- TV kamerası: topu takip eder, yakınlaşır (telefonda daha yakın)
@@ -88,11 +227,32 @@ export class Renderer {
   /** Kamerayı tüm sahaya geri al. */
   camOff(): void {
     this.camOn = false;
+    this.persp = false;
     this.s = this.baseS; this.ox = this.baseOx; this.oy = this.baseOy;
   }
   /** (x,y) noktasını takip et. visW: dikey ekranda görünen genişlik (m); yatayda yükseklik. */
   follow(x: number, y: number, visW: number, snap = false): void {
     const W = this.canvas.width, H = this.canvas.height;
+    this.persp = this.want3d;
+    if (this.persp) {
+      const c = this.c3;
+      const portrait = H > W * 1.05;
+      const vis = portrait ? visW * 0.95 : H > W * 0.72 ? visW * 1.05 : visW * 1.25;
+      const tall = H > W * 0.72;
+      c.h = tall ? 16 : 12; c.back = tall ? 11.5 : 15; c.cy = tall ? 0.52 : 0.5;
+      const L = Math.hypot(c.h, c.back); c.cos = c.back / L; c.sin = c.h / L;
+      const depth = c.back * c.cos + c.h * c.sin;
+      const now = performance.now();
+      const dt = Math.min(0.1, this.camLast ? (now - this.camLast) / 1000 : 1);
+      this.camLast = now;
+      const tx = Math.min(56, Math.max(12, x)), ty = Math.min(VY1 - 6, Math.max(2, y));
+      const tf = W * depth / vis;
+      const kp = snap || !this.camOn ? 1 : Math.min(1, dt * 3);
+      c.x += (tx - c.x) * kp; c.y += (ty - c.y) * kp; c.f += (tf - c.f) * kp;
+      this.camOn = true;
+      this.s = c.f / depth; // odak noktasındaki ölçek (dokunma toleransları için)
+      return;
+    }
     const portrait = H > W * 1.05;
     const sT = portrait ? W / visW : H / (visW * 0.78);
     const zT = Math.max(1, sT / this.baseS);
@@ -122,6 +282,7 @@ export class Renderer {
   Y = (y: number) => this.oy + (y - VY0) * this.s;
   /** Ekran (CSS px) → dünya koordinatı */
   toWorld(cx: number, cy: number): { x: number; y: number } {
+    if (this.persp && this.camOn) return this.groundToWorld(cx * this.dpr, cy * this.dpr);
     return { x: (cx * this.dpr - this.ox) / this.s + VX0, y: (cy * this.dpr - this.oy) / this.s + VY0 };
   }
 
@@ -452,53 +613,45 @@ export class Renderer {
     ctx.fillStyle = '#fff';
     ctx.beginPath(); ctx.arc(this.X(34), this.Y(11), s * 0.2, 0, 7); ctx.fill();
     for (const cx of [0, 68]) { ctx.beginPath(); ctx.arc(this.X(cx), this.Y(0), s, cx ? Math.PI / 2 : 0, cx ? Math.PI : Math.PI / 2); ctx.stroke(); }
-    this.drawGoal3d();
+    if (!this.skipGoal && !this.persp) this.drawGoal3d();
   }
 
-  /** 3/4 kamerada kale: arkaya doğru ağ kutusu, dikey direkler, üst direk. */
+  /** Kale: arkaya doğru ağ kutusu, dikey direkler, üst direk (2B ve 3B kamerada ortak). */
   drawGoal3d(): void {
-    const { ctx, s } = this;
-    const D = 1.9, ZH = GOAL_H * ZK * s, backH = GOAL_H * 0.75 * ZK * s;
-    const P = (x: number, y: number, zpx: number) => [this.X(x), this.Y(y) - zpx] as const;
-    const [flx, fly] = P(GOAL_L, 0, 0), [frx] = P(GOAL_R, 0, 0);
-    const [, ftop] = P(GOAL_L, 0, ZH);
-    const [blx, bly] = P(GOAL_L, -D, 0), [brx] = P(GOAL_R, -D, 0);
-    const [, btop] = P(GOAL_L, -D, backH);
-    // ağ kutusu (arka, üst, yanlar)
-    ctx.fillStyle = 'rgba(235,240,245,0.22)';
-    ctx.beginPath(); ctx.moveTo(blx, bly); ctx.lineTo(blx, btop); ctx.lineTo(brx, btop); ctx.lineTo(brx, bly); ctx.closePath(); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(flx, ftop); ctx.lineTo(blx, btop); ctx.lineTo(brx, btop); ctx.lineTo(frx, ftop); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = 'rgba(240,244,248,0.45)';
-    ctx.lineWidth = Math.max(1, s * 0.03);
-    const n = 16;
+    const { ctx } = this;
+    const D = 1.9, TB = GOAL_H * 0.75;
+    const P = (x: number, y: number, z: number) => this.P(x, y, z);
+    const k0 = this.P(GOAL_C, 0, 0).k;
+    const quad = (pts: { x: number; y: number }[]) => { ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); ctx.fill(); };
+    ctx.fillStyle = 'rgba(235,240,245,0.18)';
+    quad([P(GOAL_L, -D, 0), P(GOAL_R, -D, 0), P(GOAL_R, -D, TB), P(GOAL_L, -D, TB)]);
+    quad([P(GOAL_L, 0, GOAL_H), P(GOAL_R, 0, GOAL_H), P(GOAL_R, -D, TB), P(GOAL_L, -D, TB)]);
+    ctx.strokeStyle = 'rgba(240,244,248,0.55)';
+    ctx.lineWidth = Math.max(1, k0 * 0.03);
     ctx.beginPath();
+    const line = (a: { x: number; y: number }, b: { x: number; y: number }) => { ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); };
+    const n = 18;
     for (let i = 0; i <= n; i++) {
-      const xb = blx + ((brx - blx) * i) / n, xf = flx + ((frx - flx) * i) / n;
-      ctx.moveTo(xb, bly); ctx.lineTo(xb, btop); ctx.lineTo(xf, ftop); // arka dikey + üst
+      const x = GOAL_L + ((GOAL_R - GOAL_L) * i) / n;
+      line(P(x, -D, 0), P(x, -D, TB)); line(P(x, -D, TB), P(x, 0, GOAL_H));
     }
-    for (let j = 1; j <= 5; j++) {
-      const yb = bly + ((btop - bly) * j) / 6;
-      ctx.moveTo(blx, yb); ctx.lineTo(brx, yb);
-    }
-    for (let j = 1; j <= 3; j++) {
-      const k = j / 4;
-      ctx.moveTo(flx + (blx - flx) * k, ftop + (btop - ftop) * k); ctx.lineTo(frx + (brx - frx) * k, ftop + (btop - ftop) * k);
-    }
-    // yan ağlar
-    for (const [fx0, bx0] of [[flx, blx], [frx, brx]]) {
-      ctx.moveTo(fx0, fly); ctx.lineTo(bx0, bly); ctx.lineTo(bx0, btop); ctx.lineTo(fx0, ftop);
-      for (let j = 1; j <= 4; j++) { const k = j / 5; ctx.moveTo(fx0, fly + (ftop - fly) * k); ctx.lineTo(bx0, bly + (btop - bly) * k); }
+    for (let j = 1; j <= 6; j++) { const z = (TB * j) / 7; line(P(GOAL_L, -D, z), P(GOAL_R, -D, z)); }
+    for (let j = 1; j <= 3; j++) { const f = j / 4; line(P(GOAL_L, -D * f, GOAL_H + (TB - GOAL_H) * f), P(GOAL_R, -D * f, GOAL_H + (TB - GOAL_H) * f)); }
+    for (const x of [GOAL_L, GOAL_R]) {
+      for (let j = 0; j <= 5; j++) { const z = (TB * j) / 5; line(P(x, 0, z * GOAL_H / TB), P(x, -D, z)); }
+      for (let j = 1; j <= 4; j++) { const f = j / 5; line(P(x, -D * f, 0), P(x, -D * f, GOAL_H + (TB - GOAL_H) * f)); }
     }
     ctx.stroke();
-    // direklerin gölgesi
+    // direk gölgesi
     ctx.strokeStyle = 'rgba(0,0,0,0.25)';
-    ctx.lineWidth = Math.max(2, s * 0.14);
-    ctx.beginPath(); ctx.moveTo(flx, fly); ctx.lineTo(flx + ZH * 0.35, fly + ZH * 0.1); ctx.moveTo(frx, fly); ctx.lineTo(frx + ZH * 0.35, fly + ZH * 0.1); ctx.stroke();
-    // direkler + üst direk
+    ctx.lineWidth = Math.max(2, k0 * 0.12);
+    ctx.beginPath(); line(P(GOAL_L, 0, 0), P(GOAL_L + 1.2, 0.6, 0)); line(P(GOAL_R, 0, 0), P(GOAL_R + 1.2, 0.6, 0)); line(P(GOAL_L + 1.2, 0.6, 0), P(GOAL_R + 1.2, 0.6, 0)); ctx.stroke();
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = Math.max(2, s * 0.14);
+    ctx.lineWidth = Math.max(2, k0 * 0.12);
     ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(flx, fly); ctx.lineTo(flx, ftop); ctx.lineTo(frx, ftop); ctx.lineTo(frx, fly); ctx.stroke();
+    ctx.beginPath();
+    const a1 = P(GOAL_L, 0, 0), a2 = P(GOAL_L, 0, GOAL_H), a3 = P(GOAL_R, 0, GOAL_H), a4 = P(GOAL_R, 0, 0);
+    ctx.moveTo(a1.x, a1.y); ctx.lineTo(a2.x, a2.y); ctx.lineTo(a3.x, a3.y); ctx.lineTo(a4.x, a4.y); ctx.stroke();
     ctx.lineCap = 'butt';
   }
 
@@ -506,20 +659,21 @@ export class Renderer {
     const { ctx } = this;
     for (const p of this.parts) {
       const a = 1 - p.life / p.max;
+      const pp = this.P(p.x, p.y, this.standZ(p.x, p.y) + (p.kind === 'confetti' ? 3 : 1));
       if (p.kind === 'smoke') {
         ctx.fillStyle = hexA(p.c, 0.22 * a);
-        ctx.beginPath(); ctx.arc(this.X(p.x), this.Y(p.y), p.r * this.s, 0, 7); ctx.fill();
+        ctx.beginPath(); ctx.arc(pp.x, pp.y, p.r * pp.k, 0, 7); ctx.fill();
       } else if (p.kind === 'flare') {
         const fl = 0.6 + Math.random() * 0.4;
-        const g = ctx.createRadialGradient(this.X(p.x), this.Y(p.y), 0, this.X(p.x), this.Y(p.y), this.s * 1.6 * fl);
+        const g = ctx.createRadialGradient(pp.x, pp.y, 0, pp.x, pp.y, pp.k * 1.6 * fl);
         g.addColorStop(0, 'rgba(255,255,220,0.95)');
         g.addColorStop(0.3, hexA(p.c, 0.85));
         g.addColorStop(1, hexA(p.c, 0));
         ctx.fillStyle = g;
-        ctx.beginPath(); ctx.arc(this.X(p.x), this.Y(p.y), this.s * 1.6 * fl, 0, 7); ctx.fill();
+        ctx.beginPath(); ctx.arc(pp.x, pp.y, pp.k * 1.6 * fl, 0, 7); ctx.fill();
       } else {
         ctx.fillStyle = p.c;
-        ctx.fillRect(this.X(p.x), this.Y(p.y), this.s * 0.4, this.s * 0.25);
+        ctx.fillRect(pp.x, pp.y, pp.k * 0.4, pp.k * 0.25);
       }
     }
   }
@@ -536,21 +690,26 @@ export class Renderer {
     ctx.fillStyle = body;
     ctx.strokeStyle = edge;
     ctx.lineWidth = Math.max(1, s * 0.15);
-    ctx.beginPath(); ctx.arc(this.X(x), this.Y(y), s * 0.7, 0, 7); ctx.fill(); ctx.stroke();
+    const pp = this.P(x, y, 0.9);
+    ctx.beginPath(); ctx.arc(pp.x, pp.y, pp.k * 0.7, 0, 7); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#fff';
-    ctx.font = `600 ${Math.max(9, s * 0.8)}px system-ui, sans-serif`;
+    ctx.font = `600 ${Math.max(9, pp.k * 0.8)}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
-    ctx.fillText(label, this.X(x), this.Y(y - 1.4));
+    ctx.fillText(label, pp.x, pp.y - pp.k * 1.4);
+    void s;
   }
 
   drawPlayer(e: Ent, fill: string, edge: string, highlight = false, label?: string): void {
     const { ctx } = this;
     // 3/4 açılı figür: u = boy birimi (boy ≈ 2u). Gerçek boyuttan biraz büyük; küçük ekranda alt sınır var.
-    const u = highlight ? Math.max(this.s * 1.38, 14 * this.dpr) : Math.max(this.s * 1.25, 12 * this.dpr);
-    const x = this.X(e.x), y = this.Y(e.y);
+    const pp = this.P(e.x, e.y, 0);
+    const kk = this.persp ? pp.k * 0.95 : this.s * 1.25;
+    const u = highlight ? Math.max(kk * 1.1, 13 * this.dpr) : Math.max(kk, (this.persp ? 5 : 12) * this.dpr);
+    const x = pp.x, y = pp.y;
+    if (x < -u * 3 || x > this.canvas.width + u * 3 || y < -u * 3 || y > this.canvas.height + u * 4) return;
     if (highlight) {
       // hareket alanı: yarı saydam büyük daire + ayak altında dolu disk
-      const zr = Math.max(u * 2.2, this.s * 6);
+      const zr = Math.max(u * 2.2, pp.k * 5);
       const zg = ctx.createRadialGradient(x, y, zr * 0.2, x, y, zr);
       zg.addColorStop(0, 'rgba(255,255,255,0.10)'); zg.addColorStop(0.85, 'rgba(255,255,255,0.16)'); zg.addColorStop(1, 'rgba(255,255,255,0.0)');
       ctx.fillStyle = zg;
@@ -736,8 +895,9 @@ export class Renderer {
         ctx.strokeStyle = hot > 0.5 ? `rgba(255,${Math.round(230 - 120 * k * hot)},${Math.round(160 - 140 * k)},${0.15 + k * 0.6})` : `rgba(255,255,255,${0.08 + k * 0.5})`;
         ctx.lineWidth = Math.max(1, s * (0.08 + k * (0.32 + hot * 0.25)));
         ctx.beginPath();
-        ctx.moveTo(this.X(a.x), this.Y(a.y) - a.z * ZK * s);
-        ctx.lineTo(this.X(b.x), this.Y(b.y) - b.z * ZK * s);
+        const pa = this.P(a.x, a.y, a.z), pb = this.P(b.x, b.y, b.z);
+        ctx.moveTo(pa.x, pa.y);
+        ctx.lineTo(pb.x, pb.y);
         ctx.stroke();
       }
       ctx.restore();
@@ -745,26 +905,43 @@ export class Renderer {
     // gölge: top yükseldikçe küçülür ve soluklaşır
     const sh = Math.max(0.45, 1 - bz * 0.12);
     ctx.fillStyle = `rgba(0,0,0,${0.38 * sh})`;
-    ctx.beginPath(); ctx.ellipse(this.X(bx) + bz * s * 0.15, this.Y(by), Math.max(3 * this.dpr, s * 0.24) * sh, Math.max(2 * this.dpr, s * 0.12) * sh, 0, 0, 7); ctx.fill();
-    const r = Math.max(3.2 * this.dpr, s * (0.21 + bz * 0.025));
-    const cx = this.X(bx), cy = this.Y(by) - bz * ZK * s;
+    const pg = this.P(bx, by, 0), pc = this.P(bx, by, bz);
+    const kb = this.persp ? pc.k : s;
+    ctx.beginPath(); ctx.ellipse(pg.x + bz * pg.k * 0.15, pg.y, Math.max(2.5 * this.dpr, pg.k * 0.24) * sh, Math.max(1.5 * this.dpr, pg.k * 0.11) * sh, 0, 0, 7); ctx.fill();
+    const r = Math.max(3 * this.dpr, kb * (this.persp ? 0.24 : 0.21 + bz * 0.025));
+    const cx = pc.x, cy = pc.y - (this.persp ? r * 0.9 : 0);
     const g = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.1, cx, cy, r);
     const snowBall = this.cond?.pitch === 'karli' || this.cond?.weather === 'kar';
     g.addColorStop(0, snowBall ? '#ffd08a' : '#ffffff'); g.addColorStop(1, snowBall ? '#ff7a1a' : '#bfc5cc');
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill();
-    // dönen yamalar
+    // klasik futbol topu: ortada siyah beşgen + çevresinde dönen beşgenler, aralarında dikiş çizgileri
     ctx.save();
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.clip();
-    ctx.fillStyle = 'rgba(30,30,40,0.75)';
-    const rot = spin;
-    for (let i = 0; i < 3; i++) {
-      const a = rot + (i * Math.PI * 2) / 3;
-      const px = cx + Math.cos(a) * r * 0.62, py = cy + Math.sin(a) * r * 0.62 * 0.8;
-      ctx.beginPath(); ctx.arc(px, py, r * 0.28, 0, 7); ctx.fill();
+    const pent = (px: number, py: number, pr: number, rot: number) => {
+      ctx.beginPath();
+      for (let i = 0; i < 5; i++) { const a = rot + (i * Math.PI * 2) / 5 - Math.PI / 2; const qx = px + Math.cos(a) * pr, qy = py + Math.sin(a) * pr; if (i) ctx.lineTo(qx, qy); else ctx.moveTo(qx, qy); }
+      ctx.closePath(); ctx.fill();
+    };
+    const roll = spin % (Math.PI * 2);
+    const off = Math.sin(roll) * r * 0.35;
+    ctx.fillStyle = '#16181c';
+    pent(cx + off, cy, r * 0.36, roll * 0.3);
+    if (r > 3.5 * this.dpr) {
+      ctx.strokeStyle = 'rgba(40,40,46,0.55)'; ctx.lineWidth = Math.max(0.6, r * 0.06);
+      for (let i = 0; i < 5; i++) {
+        const a = roll * 0.3 + (i * Math.PI * 2) / 5 - Math.PI / 2;
+        const ix = cx + off + Math.cos(a) * r * 0.36, iy = cy + Math.sin(a) * r * 0.36;
+        const ox2 = cx + off + Math.cos(a) * r * 0.78, oy2 = cy + Math.sin(a) * r * 0.78;
+        ctx.beginPath(); ctx.moveTo(ix, iy); ctx.lineTo(ox2, oy2); ctx.stroke();
+        const b2 = a + Math.PI / 5;
+        pent(cx + off + Math.cos(b2) * r * 1.02, cy + Math.sin(b2) * r * 1.02, r * 0.3, b2);
+      }
     }
-    ctx.beginPath(); ctx.arc(cx + Math.cos(rot * 0.7) * r * 0.1, cy, r * 0.22, 0, 7); ctx.fill();
     ctx.restore();
+    // parlama
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.beginPath(); ctx.ellipse(cx - r * 0.35, cy - r * 0.4, r * 0.28, r * 0.18, -0.6, 0, 7); ctx.fill();
     ctx.strokeStyle = '#333'; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.stroke();
   }
@@ -778,7 +955,8 @@ export class Renderer {
     const D = 1.9, top = GOAL_H * 0.75;
     const pt = (x: number, z: number) => {
       const pull = Math.max(0, 1 - ((x - net.x) / 2.4) ** 2 - ((z - net.z * 0.75) / 1.3) ** 2);
-      return [this.X(x), this.Y(-D) - z * ZK * s - depth * pull] as const;
+      const q = this.P(x, -D - (depth / s) * pull, z);
+      return [q.x, q.y] as const;
     };
     ctx.save();
     ctx.strokeStyle = 'rgba(255,255,255,0.85)';
@@ -799,9 +977,10 @@ export class Renderer {
   /** Vuruş anı: çarpma halkası ve kıvılcım. */
   private drawKickFx(fx: { x: number; y: number; t: number; kind: string }): void {
     const { ctx } = this;
-    const u = Math.max(this.s, 9 * this.dpr);
     const k = fx.t / 0.6;
-    const cx = this.X(fx.x), cy = this.Y(fx.y - (fx.kind === 'shot' ? 0 : 0.7));
+    const pk = this.P(fx.x, fx.y, fx.kind === 'shot' ? 0.1 : 1.7);
+    const u = Math.max(pk.k, 9 * this.dpr);
+    const cx = pk.x, cy = pk.y;
     ctx.save();
     ctx.globalAlpha = Math.max(0, 1 - k);
     ctx.strokeStyle = fx.kind === 'shot' ? '#ffffff' : '#ffd400';
@@ -848,6 +1027,8 @@ export class Renderer {
     const { ctx } = this;
     const W = this.canvas.width, H = this.canvas.height;
     if (c.kickoff === 'gece' || c.kickoff === 'aksam') {
+      if (this.persp) { ctx.fillStyle = c.kickoff === 'gece' ? 'rgba(5,10,35,0.18)' : 'rgba(40,20,40,0.08)'; ctx.fillRect(0, 0, W, H); }
+      else {
       ctx.fillStyle = c.kickoff === 'gece' ? 'rgba(5,10,35,0.34)' : 'rgba(40,20,40,0.14)';
       ctx.fillRect(0, 0, W, H);
       if (c.kickoff === 'gece') {
@@ -862,6 +1043,7 @@ export class Renderer {
           ctx.fillRect(x - this.s * 1.2, y - this.s * 0.4, this.s * 2.4, this.s * 0.8);
         }
         ctx.restore();
+      }
       }
     }
     if (c.weather === 'yagmur' || c.weather === 'saganak') {
@@ -894,7 +1076,7 @@ export class Renderer {
   }
 
   /** Kontrol edilen pozisyonu çizer. */
-  drawMoment(st: MomentState, aim: { active: boolean; x: number; y: number; power: number; curve: number; chip: boolean } | null): void {
+  drawMoment(st: MomentState, aim: { active: boolean; x: number; y: number; power: number; curve: number; chip: boolean; lift?: number; spin?: number } | null): void {
     const { ctx } = this;
     const [uc, ue] = this.col.userTeam === 'home' ? this.col.home : this.col.away;
     const [oc, oe] = this.col.userTeam === 'home' ? this.col.away : this.col.home;
@@ -912,8 +1094,7 @@ export class Renderer {
     const shake = st.shake * s * 0.4;
     ctx.save();
     if (shake) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
-    this.drawStadium();
-    this.drawPitch();
+    this.drawWorld();
     if (st.net) this.drawNetBulge(st.net);
     // ofsayt çizgisi ipucu (hafif)
     if (st.kind === 'open') {
@@ -921,17 +1102,23 @@ export class Renderer {
       const ly = ys[1] ?? ys[0];
       ctx.strokeStyle = 'rgba(120,200,255,0.25)';
       ctx.setLineDash([s * 0.6, s * 0.6]);
-      ctx.beginPath(); ctx.moveTo(this.X(0), this.Y(ly)); ctx.lineTo(this.X(68), this.Y(ly)); ctx.stroke();
+      const o1 = this.P(0, ly), o2 = this.P(68, ly);
+      ctx.beginPath(); ctx.moveTo(o1.x, o1.y); ctx.lineTo(o2.x, o2.y); ctx.stroke();
       ctx.setLineDash([]);
     }
-    for (const d of st.defs) this.drawPlayer(d, oc, oe);
-    this.drawPlayer(st.gk, '#1fb5a8', '#0b4a44');
-    st.mates.forEach((m, i) => this.drawPlayer(m, uc, ue, false, `${i + 1} · ${m.name}`));
-    this.drawPlayer(st.user, uc, ue, !this.takerLabel, this.takerLabel ?? (this.armband ? 'SEN ©' : 'SEN'));
+    // uzaktan yakına sıralı çizim (derinlik)
+    const list: [Ent, () => void][] = [
+      ...st.defs.map((d) => [d, () => this.drawPlayer(d, oc, oe)] as [Ent, () => void]),
+      [st.gk, () => this.drawPlayer(st.gk, GK_KIT[0], GK_KIT[1])],
+      ...st.mates.map((m, i) => [m, () => this.drawPlayer(m, uc, ue, false, `${i + 1} · ${m.name}`)] as [Ent, () => void]),
+      [st.user, () => this.drawPlayer(st.user, uc, ue, !this.takerLabel, this.takerLabel ?? (this.armband ? 'SEN ©' : 'SEN'))],
+    ];
+    list.sort((a, b) => a[0].y - b[0].y).forEach(([, f]) => f());
     // ortanın düşeceği yer
     if (st.kind === 'header' && st.crossTarget && st.ball.kind === 'cross') {
-      const cx = this.X(st.crossTarget.x), cy = this.Y(st.crossTarget.y);
-      const u = Math.max(s, 10 * this.dpr);
+      const pq = this.P(st.crossTarget.x, st.crossTarget.y);
+      const cx = pq.x, cy = pq.y;
+      const u = Math.max(pq.k, 10 * this.dpr);
       const pr = u * (1.3 + 0.25 * Math.sin(this.time * 8));
       ctx.fillStyle = 'rgba(255,61,127,0.25)';
       ctx.beginPath(); ctx.arc(cx, cy, pr, 0, 7); ctx.fill();
@@ -944,7 +1131,8 @@ export class Renderer {
     if (st.kind === 'header') {
       ctx.strokeStyle = '#ffd400';
       ctx.lineWidth = 2;
-      const hx = this.X(st.headerAim.x), hy = this.Y(0) - st.headerAim.z * ZK * s;
+      const ph = this.P(st.headerAim.x, 0, st.headerAim.z);
+      const hx = ph.x, hy = ph.y;
       ctx.beginPath(); ctx.moveTo(hx - s * 0.6, hy); ctx.lineTo(hx + s * 0.6, hy); ctx.moveTo(hx, hy - s * 0.6); ctx.lineTo(hx, hy + s * 0.6); ctx.stroke();
     }
     if (st.kickFx) this.drawKickFx(st.kickFx);
@@ -952,12 +1140,13 @@ export class Renderer {
     this.ballSpin += bsp * 0.016 * (st.ball.owner ? 0.5 : 1);
     const showTrail = st.ball.kind === 'shot' || st.ball.kind === 'header' || !!st.net;
     this.drawBall(st.ball.x, st.ball.y, st.ball.z, showTrail ? st.trail : undefined, this.ballSpin, st.ball.kind === 'header' ? 0.7 : Math.max(0, Math.min(1, (bsp - 18) / 10)));
-    if (aim && aim.active) this.drawAim(st.ball.x, st.ball.y, aim);
+    if (aim && aim.active) this.drawAim(st, aim);
     else if (this.hint && !st.done && !st.ball.kind && st.ball.owner === st.user && st.t < 6) this.drawHint(st);
     if (st.moveTarget) {
       ctx.strokeStyle = 'rgba(255,255,255,0.6)';
       ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.arc(this.X(st.moveTarget.x), this.Y(st.moveTarget.y), s * 0.5, 0, 7); ctx.stroke();
+      const pm = this.P(st.moveTarget.x, st.moveTarget.y);
+      ctx.beginPath(); ctx.ellipse(pm.x, pm.y, pm.k * 0.6, pm.k * 0.3, 0, 0, 7); ctx.stroke();
     }
     this.drawParticles();
     this.drawInvader();
@@ -969,9 +1158,10 @@ export class Renderer {
   /** Hayalet parmak: toptan kaleye doğru sürükleme hareketini gösterir. */
   private drawHint(st: MomentState): void {
     const { ctx } = this;
-    const u = Math.max(this.s, 10 * this.dpr);
-    const bx = this.X(st.ball.x), by = this.Y(st.ball.y);
-    const tx = this.X(GOAL_C), ty = this.Y(1);
+    const pb = this.P(st.ball.x, st.ball.y), pt = this.P(GOAL_C, 1);
+    const u = Math.min(22 * this.dpr, Math.max(pb.k, 10 * this.dpr));
+    const bx = pb.x, by = pb.y;
+    const tx = pt.x, ty = pt.y;
     const dx = tx - bx, dy = ty - by, L = Math.hypot(dx, dy) || 1;
     const len = Math.min(L * 0.7, u * 9);
     const ex = bx + (dx / L) * len, ey = by + (dy / L) * len;
@@ -1002,29 +1192,48 @@ export class Renderer {
     ctx.restore();
   }
 
-  private drawAim(bx: number, by: number, aim: { x: number; y: number; power: number; curve: number; chip: boolean }): void {
+  /** Nişan: topun izleyeceği yol (havadaki yay + yerdeki gölgesi) ve güç göstergesi. */
+  private drawAim(st: MomentState, aim: { x: number; y: number; power: number; curve: number; chip: boolean; lift?: number; spin?: number }): void {
     const { ctx, s } = this;
+    const bx = st.ball.x, by = st.ball.y;
     if (this.tense > 0) aim = { ...aim, x: aim.x + (Math.random() - 0.5) * this.tense * 1.2, y: aim.y + (Math.random() - 0.5) * this.tense * 1.2 };
-    const dx = aim.x - bx, dy = aim.y - by;
-    const L = Math.hypot(dx, dy) || 1;
-    const len = 6 + aim.power * 22;
-    const ex = bx + (dx / L) * len, ey = by + (dy / L) * len;
-    const mx = (bx + ex) / 2 + (-dy / L) * aim.curve * len * 0.35;
-    const my = (by + ey) / 2 + (dx / L) * aim.curve * len * 0.35;
+    const pts = predictShot(st, { dirX: aim.x - bx, dirY: aim.y - by, power: aim.power, curve: aim.curve, chip: aim.chip, lift: aim.lift, spin: aim.spin });
     const col = aim.power > 0.85 ? '#ff4d4d' : aim.power > 0.55 ? '#ffd400' : '#7CFC8A';
-    ctx.strokeStyle = col;
-    ctx.lineWidth = Math.max(3 * this.dpr, s * 0.3);
-    ctx.setLineDash(aim.chip ? [s * 0.5, s * 0.4] : []);
-    ctx.beginPath(); ctx.moveTo(this.X(bx), this.Y(by)); ctx.quadraticCurveTo(this.X(mx), this.Y(my), this.X(ex), this.Y(ey)); ctx.stroke();
-    ctx.setLineDash([]);
-    const ang = Math.atan2(this.Y(ey) - this.Y(my), this.X(ex) - this.X(mx));
-    ctx.fillStyle = col;
+    const n = pts.length;
+    // yerdeki gölge yolu
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    ctx.lineWidth = Math.max(2 * this.dpr, s * 0.12);
+    ctx.setLineDash([s * 0.5, s * 0.35]);
     ctx.beginPath();
-    ctx.moveTo(this.X(ex) + Math.cos(ang) * s, this.Y(ey) + Math.sin(ang) * s);
-    ctx.lineTo(this.X(ex) + Math.cos(ang + 2.5) * s, this.Y(ey) + Math.sin(ang + 2.5) * s);
-    ctx.lineTo(this.X(ex) + Math.cos(ang - 2.5) * s, this.Y(ey) + Math.sin(ang - 2.5) * s);
-    ctx.fill();
+    pts.forEach((p, i) => { const q = this.P(p.x, p.y, 0); if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); });
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // havadaki yay: noktalar, uzaklaştıkça solar
+    for (let i = 0; i < n; i += 3) {
+      const p = pts[i];
+      const a = Math.max(0.15, 1 - i / n);
+      ctx.globalAlpha = a;
+      ctx.fillStyle = col;
+      const q = this.P(p.x, p.y, p.z);
+      ctx.beginPath(); ctx.arc(q.x, q.y, Math.max(2.2 * this.dpr, q.k * 0.13), 0, 7); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    // hedef işareti (kale çizgisine/son noktaya)
+    const e = pts[n - 1];
+    const pe = this.P(e.x, e.y, e.z);
+    ctx.strokeStyle = col; ctx.lineWidth = Math.max(2 * this.dpr, pe.k * 0.12);
+    ctx.beginPath(); ctx.arc(pe.x, pe.y, Math.max(6 * this.dpr, pe.k * 0.55), 0, 7); ctx.stroke();
+    // güç çubuğu (topun yanında)
+    const pb = this.P(bx, by, 0);
+    const gx = pb.x + Math.max(16 * this.dpr, pb.k * 1.2), gy = pb.y - pb.k * 0.2;
+    const gh = Math.max(46 * this.dpr, Math.min(90 * this.dpr, pb.k * 2.8)), gw = Math.max(8 * this.dpr, Math.min(16 * this.dpr, pb.k * 0.35));
+    ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(gx, gy - gh, gw, gh);
+    const pg = ctx.createLinearGradient(0, gy, 0, gy - gh);
+    pg.addColorStop(0, '#7CFC8A'); pg.addColorStop(0.6, '#ffd400'); pg.addColorStop(1, '#ff4d4d');
+    ctx.fillStyle = pg; ctx.fillRect(gx, gy - gh * aim.power, gw, gh * aim.power);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.strokeRect(gx, gy - gh, gw, gh);
   }
+
 
   /** Maç akışı sırasında (kontrol dışı) temsili oyun görünümü. */
   drawOverview(phase: number, homeAttacking: boolean): void {

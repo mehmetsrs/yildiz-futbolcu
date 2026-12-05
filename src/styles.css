@@ -271,3 +271,30 @@ li.good { color: var(--accent); } li.bad { color: var(--bad); }
 @media (orientation: portrait) { .arrival-stage { aspect-ratio: 7 / 6; } }
 .arrival-count { text-align: center; min-height: 2.6em; font-size: 0.95rem; }
 .arrival-btns { justify-content: center; gap: 10px; }
+
+/* vuruş noktası seçici */
+.kick-wrap { position: absolute; right: 10px; bottom: 10px; z-index: 6; display: flex; flex-direction: column; align-items: center; gap: 4px; background: rgba(8, 14, 10, 0.72); border: 1px solid rgba(255,255,255,0.18); border-radius: 14px; padding: 8px 10px; pointer-events: auto; max-width: 150px; }
+.kick-title { font-size: 0.75rem; font-weight: 700; color: #ffd400; }
+.kick-ball { position: relative; width: 92px; height: 92px; border-radius: 50%; touch-action: none; cursor: crosshair;
+  background: radial-gradient(circle at 35% 30%, #ffffff 0%, #e9ecef 55%, #a9b0b8 100%);
+  box-shadow: inset -6px -8px 14px rgba(0,0,0,0.25), 0 3px 8px rgba(0,0,0,0.45); overflow: hidden; }
+.kick-ball::before { content: ''; position: absolute; inset: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg fill='%2316181c'%3E%3Cpolygon points='50,30 69,44 62,66 38,66 31,44'/%3E%3Cpolygon points='50,-6 64,4 58,18 42,18 36,4'/%3E%3Cpolygon points='98,30 106,46 94,58 82,48 86,32'/%3E%3Cpolygon points='2,30 14,32 18,48 6,58 -6,46'/%3E%3Cpolygon points='22,92 30,80 44,84 44,100 28,104'/%3E%3Cpolygon points='78,92 72,104 56,100 56,84 70,80'/%3E%3C/g%3E%3Cg stroke='%2316181c' stroke-width='1.6' opacity='.55'%3E%3Cline x1='50' y1='30' x2='50' y2='18'/%3E%3Cline x1='69' y1='44' x2='84' y2='40'/%3E%3Cline x1='31' y1='44' x2='16' y2='40'/%3E%3Cline x1='38' y1='66' x2='32' y2='80'/%3E%3Cline x1='62' y1='66' x2='68' y2='80'/%3E%3C/g%3E%3C/svg%3E") center / 100% 100% no-repeat; opacity: 0.9; }
+.kick-ball::after { content: ''; position: absolute; inset: 0; background: linear-gradient(transparent 49.5%, rgba(255,61,127,0.35) 49.5%, rgba(255,61,127,0.35) 50.5%, transparent 50.5%), linear-gradient(90deg, transparent 49.5%, rgba(255,61,127,0.35) 49.5%, rgba(255,61,127,0.35) 50.5%, transparent 50.5%); }
+.kick-dot { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: #ff3d7f; border: 3px solid #fff; box-shadow: 0 0 0 2px rgba(0,0,0,0.4), 0 0 12px #ff3d7f; z-index: 2; transition: left .08s, top .08s; }
+.kick-lbl { font-size: 0.72rem; text-align: center; color: #fff; line-height: 1.2; min-height: 2.4em; }
+.frozen-tag { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); z-index: 5; background: rgba(8,14,10,0.78); color: #fff; padding: 5px 12px; border-radius: 999px; font-size: 0.8rem; white-space: nowrap; max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis; pointer-events: none; border: 1px solid rgba(255,212,0,0.5); }
+.hdr-card .btnrow { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.hdr-card .skill-btn { display: flex; flex-direction: column; align-items: center; line-height: 1.15; }
+.hdr-card .skill-btn small { font-size: 0.68rem; opacity: 0.8; font-weight: 400; }
+@media (max-width: 600px) { .kick-ball { width: 62px; height: 62px; } .kick-wrap { max-width: 104px; padding: 5px 6px; right: 6px; bottom: 6px; } .kick-title { font-size: 0.65rem; } .kick-lbl { font-size: 0.62rem; } .frozen-tag { font-size: 0.7rem; } }
+.hdr-card { top: 8px; transform: translateX(-50%); max-width: min(560px, calc(100% - 16px)); padding: 10px 12px; gap: 6px; }
+.hdr-card > b { font-size: 1.1rem; }
+.hdr-card > span { font-size: 0.85rem; }
+.hdr-card .btnrow { flex-wrap: nowrap; }
+.hdr-card .skill-btn { padding: 6px 8px; font-size: 0.85rem; flex: 1; min-width: 0; }
+.hdr-card .btn.primary { padding: 6px 14px; font-size: 0.9rem; }
+@media (max-width: 600px) { .hdr-card > b { font-size: 0.95rem; } .hdr-card > span { font-size: 0.72rem; } .hdr-card .skill-btn { font-size: 0.72rem; padding: 5px 4px; } .hdr-card .skill-btn small { display: none; } }
+.kick-wrap[hidden], .frozen-tag[hidden], .hdr-card[hidden] { display: none !important; }
+.hdr-card { top: auto !important; bottom: 8px; transform: translateX(-50%) !important; }
+.hdr-card .skill-btn b { font-size: inherit; color: inherit; }
+.hdr-card { width: min(96%, 520px); }
